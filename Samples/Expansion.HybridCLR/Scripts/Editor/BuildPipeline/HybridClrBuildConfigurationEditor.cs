@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
-using HybridCLR.Editor.Settings;
+using HybridCLR;
 using UnityEditor;
 using UnityEngine;
 
@@ -36,6 +36,10 @@ namespace UnityRFramework.Editor
                 serializedObject.FindProperty("IncludePdb"));
 
             EditorGUILayout.Space(4f);
+            EditorGUILayout.PropertyField(
+                serializedObject.FindProperty(nameof(HybridClrBuildConfiguration.PatchAotAssemblies)),
+                new GUIContent("AOT 补充元数据程序集 (Patch AOT Assemblies)", "与本次 Player 匹配，填写程序集名，不带 .dll。"),
+                true);
             DrawHybridCLRSettingsReadonly();
 
             EditorGUILayout.Space(4f);
@@ -56,16 +60,8 @@ namespace UnityRFramework.Editor
                     "HybridCLR Settings（只读）",
                     EditorStyles.boldLabel);
 
-                HybridCLRSettings settings = HybridCLRSettings.Instance;
-                EditorGUILayout.LabelField("启用", settings.enable.ToString());
-                DrawReadonlyList(
-                    "热更新程序集",
-                    settings.hotUpdateAssemblyDefinitions?
-                        .Where(item => item != null)
-                        .Select(item => item.name));
-                DrawReadonlyList(
-                    "AOT 补充元数据程序集",
-                    settings.patchAOTAssemblies);
+                EditorGUILayout.LabelField("启用", SettingsUtil.Enable.ToString());
+                DrawReadonlyList("热更新程序集", SettingsUtil.HotUpdateAssemblyNamesExcludePreserved);
             }
         }
 

@@ -10,24 +10,26 @@ Runtime，也不提供第二套下载器；DLL、PDB、AOT 补充元数据和 Ma
 
 ## 依赖
 
-- UnityRFramework
-- HybridCLR 8.13.0（当前固定适配版本，不支持 9.x）
+- UnityRFramework 2.0.0 或更高版本
+- HybridCLR 10.0.0（固定版本，不提供 8.x 或 9.x 兼容层）
 - IL2CPP 目标平台
 
-核心包不会自动安装 HybridCLR。导入本 Sample 前，应先按 HybridCLR 官方流程安装插件，
-再执行 `HybridCLR/Installer...` 完成本机初始化。
+通过 `UnityRFramework → 安装扩展与示例` 选择本扩展，由工具安装固定插件并导入代码。
+直接通过包管理器导入时须自行准备依赖。工具不覆盖本地或嵌入式插件。仅安装核心不引入热更。
 
-也可通过 `UnityRFramework → 安装扩展与示例` 选择本扩展，由工具先安装固定的 HybridCLR
-8.13.0，再导入扩展代码。项目已安装 9.x 时会明确提示版本更换并要求确认；不会修改本地或
-嵌入式插件源码。插件安装不等于原生环境初始化，Installer 仍需在本机执行。
+## 从旧版升级
+
+1. 先备份插件设置、扩展和 Demo 里的项目修改，记录原 AOT 补充元数据程序集（Patch AOT Assemblies，旧字段 `patchAOTAssemblies`）。10.0.0 不再提供该字段，新版设置保存后可能丢失旧清单。
+2. 将旧热更、联合混淆扩展及关联 Demo 连同 `.meta` 移出 Assets 备份，再升级插件和对应扩展。新插件会先触发编译，不要留下引用旧版命名空间的脚本。联合项目通过 `Expansion.Obfuz.HybridCLR` 一起安装。
+3. 每台构建机重新执行 `HybridCLR/Installer...`。原生环境、热更 DLL、裁剪后 AOT 程序集和框架基线现在位于 `Library/HybridCLR`，不复用旧 `HybridCLRData`。清空 Library 后须重新安装并重建基线。
+4. 按下文恢复自定义 AOT 清单，重新构建每个平台的 IL2CPP 主包及对应资源。新旧主包使用不同的资源发布目录，不向旧主包直接下发新工具链的热更产物。
 
 ## 提供能力
 
 - `HybridCLRHotUpdateManifest`：描述代码版本、目标平台、AOT 元数据和热更新程序集。
 - `HybridCLRAssemblyLoader`：加载元数据和程序集，创建 `IHotUpdateEntry` 入口。
 - `IHotUpdateEntry` / `IHotUpdateContext`：AOT 与热更新程序集之间的稳定通信契约。
-- `HybridCLRArtifactBuilder.ConfigureProject(...)`：由项目或 Demo Builder 显式登记自己的
-  热更新 asmdef 与 AOT 元数据程序集。
+- `HybridCLRArtifactBuilder.ConfigureProject(...)`：只登记热更新程序集定义路径（Hot Update Assembly Definition Path，译名，参数 `hotUpdateAsmdefPath`），不再写入 AOT 清单。
 - `UnityRFramework/Expansion/HybridCLR/配置并校验`：校验当前已有 HybridCLR 配置，并将
   当前平台设置为 IL2CPP；它不会猜测或硬编码业务程序集。
 - `UnityRFramework/Expansion/HybridCLR/生成当前平台代码产物`：执行 HybridCLR 官方
@@ -50,26 +52,31 @@ Unity 2022 导出 iOS Simulator 工程时，本扩展会在 HybridCLR 后处理�
 
 ### 1. 安装与配置
 
-1. 导入 `Expansion.HybridCLR`，安装与当前 Unity 版本兼容的 HybridCLR。
+1. 安装 HybridCLR 10.0.0 并导入 `Expansion.HybridCLR`。
 2. 执行 `HybridCLR/Installer...`，确认 Installer 状态正常。
-3. 为热更新代码建立独立 asmdef，并设置 `autoReferenced=false`。
+3. 为热更新代码建立独立 asmdef，关闭自动引用（Auto Referenced，`autoReferenced=false`）。
 4. AOT 程序集只引用本扩展提供的 `IHotUpdateEntry`、`IHotUpdateContext` 等稳定契约，
    不得直接引用热更新程序集。
 5. 在项目 Editor Builder 中调用
-   `HybridCLRArtifactBuilder.ConfigureProject(hotUpdateAsmdefPath, patchAotAssemblies)`，登记
-   热更新程序集及需要补充元数据的 AOT 程序集。
+   `HybridCLRArtifactBuilder.ConfigureProject(hotUpdateAsmdefPath)` 登记热更新程序集。
+6. 在构建工具的 HybridCLR 步骤配置资产 `HybridClrBuildConfiguration` 中填写
+   **AOT 补充元数据程序集 (Patch AOT Assemblies)**（字段 `PatchAotAssemblies`）。
+   默认是 `mscorlib`、`System`、`System.Core`。按项目实际需求增减，不可留空、重复或包含路径、`.dll` 后缀。
+   使用自定义发布脚本时，调用 `CompileAndStage` 必须显式传入此清单（参数 `patchAotAssemblies`），位于热更新程序集列表之后、调试符号开关之前。
 
 ### 2. 首次主包发布
 
 使用构建工具时，启用 `hybridclr` 步骤并选择 `Player` Recipe：
 
-构建窗口中的“热更新程序集”和“AOT 补充元数据程序集”为只读信息，直接显示
-HybridCLR Settings 当前实际配置；请通过“打开 HybridCLR 设置”修改，不在 Profile 中维护副本。
+构建配置面板的“HybridCLR Settings（只读）”分组仍从插件读取热更新程序集
+（Hot Update Assemblies，译名，`SettingsUtil.HotUpdateAssemblyNamesExcludePreserved`）。
+用“打开 HybridCLR 设置”修改热更程序集；上方的 AOT 清单由框架配置资产独立维护。
+输出资源根目录（Output Asset Root，`OutputAssetRoot`）必须是 `Assets/` 下的专用子目录，暂存时会重建其中的当前平台目录。
 
 1. 构建工具在 Player 构建前自动执行 HybridCLR 官方 `Generate/All`。
 2. 构建该平台 Player。成功后，框架后处理器会在
-   `HybridCLRData/UnityRFramework/PlayerBaselines/<BuildTarget>.json` 记录 AOT 基线哈希。
-3. 再执行 `HotUpdate` Recipe，编译热更新 DLL、校验 Player 基线、生成 Manifest 和
+   `Library/HybridCLR/UnityRFramework/PlayerBaselines/<BuildTarget>.json` 记录插件版本和全部裁剪程序集哈希。生成代码时的临时裁剪构建不会被当作正式主包。
+3. 再执行 `HotUpdate` Recipe，核对当前插件、目标平台和所选 AOT 文件与基线一致，再编译热更新 DLL、生成 Manifest 和
    `.bytes` 产物，并通过后续资源步骤构建发布包。
 
 选择 `Release` Recipe 时，上述动作在一条流水线内按“Generate/All → Player →
@@ -80,7 +87,7 @@ CompileDll/整理产物 → Obfuz（按需）→ YooAsset（按需）”顺序�
 不使用构建工具时，仍可手动调用 `HybridCLRArtifactBuilder.GenerateCurrentTarget()`、构建
 Player，再调用 `HybridCLRArtifactBuilder.CompileAndStage(...)`。
 
-不要在第 3、4 步之间再次执行 `Generate/All`。该操作可能改写
+不要在正式 Player 构建和热更发布之间再次执行 `Generate/All`。该操作可能改写
 `AssembliesPostIl2CppStrip`，框架的基线校验会拒绝继续发布。
 
 ### 3. 仅更新热代码

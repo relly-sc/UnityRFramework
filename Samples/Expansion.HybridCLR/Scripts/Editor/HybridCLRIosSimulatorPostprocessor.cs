@@ -1,6 +1,6 @@
 #if UNITY_IOS
 using System.IO;
-using HybridCLR.Editor.Settings;
+using HybridCLR.Settings;
 using UnityEditor;
 using UnityEditor.Callbacks;
 using UnityEditor.iOS.Xcode;
@@ -21,7 +21,7 @@ namespace UnityRFramework.Editor
         {
             if (target != BuildTarget.iOS
                 || PlayerSettings.iOS.sdkVersion != iOSSdkVersion.SimulatorSDK
-                || !HybridCLRSettings.Instance.enable)
+                || !HybridCLRSettings.instance.enable)
             {
                 return;
             }

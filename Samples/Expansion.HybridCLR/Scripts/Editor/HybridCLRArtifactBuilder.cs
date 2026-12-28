@@ -2,9 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using HybridCLR.Editor;
-using HybridCLR.Editor.Commands;
-using HybridCLR.Editor.Settings;
+using HybridCLR;
+using HybridCLR.Commands;
+using HybridCLR.Installer;
+using HybridCLR.Settings;
 using RFramework;
 using UnityEditor;
 using UnityEditorInternal;
@@ -24,7 +25,7 @@ namespace UnityRFramework.Editor
         [MenuItem("UnityRFramework/Expansion/HybridCLR/配置并校验")]
         public static void ConfigureAndValidate()
         {
-            HybridCLRSettings settings = HybridCLRSettings.Instance;
+            HybridCLRSettings settings = HybridCLRSettings.instance;
             settings.enable = true;
             HybridCLRSettings.Save();
             if ((settings.hotUpdateAssemblyDefinitions == null
@@ -34,13 +35,6 @@ namespace UnityRFramework.Editor
             {
                 throw new RFrameworkException(
                     "HybridCLR has no configured hot update assembly.");
-            }
-
-            if (settings.patchAOTAssemblies == null
-                || settings.patchAOTAssemblies.Length == 0)
-            {
-                throw new RFrameworkException(
-                    "HybridCLR has no configured AOT metadata assembly.");
             }
 
             BuildTarget target = EditorUserBuildSettings.activeBuildTarget;
@@ -60,13 +54,10 @@ namespace UnityRFramework.Editor
         }
 
         /// <summary>
-        /// 将调用方提供的 asmdef 与 AOT 元数据程序集并入 HybridCLR 设置。
+        /// 将调用方提供的热更新 asmdef 并入 HybridCLR 设置。
         /// </summary>
         /// <param name="hotUpdateAsmdefPath">热更新 asmdef 的 Assets 路径。</param>
-        /// <param name="patchAotAssemblies">需要补充元数据的 AOT 程序集名称。</param>
-        public static void ConfigureProject(
-            string hotUpdateAsmdefPath,
-            string[] patchAotAssemblies)
+        public static void ConfigureProject(string hotUpdateAsmdefPath)
         {
             AssemblyDefinitionAsset hotUpdateAsmdef =
                 AssetDatabase.LoadAssetAtPath<AssemblyDefinitionAsset>(
@@ -78,20 +69,11 @@ namespace UnityRFramework.Editor
                     + $"'{hotUpdateAsmdefPath}'.");
             }
 
-            if (patchAotAssemblies == null || patchAotAssemblies.Length == 0)
-            {
-                throw new RFrameworkException(
-                    "HybridCLR AOT metadata assembly list is empty.");
-            }
-
-            HybridCLRSettings settings = HybridCLRSettings.Instance;
+            HybridCLRSettings settings = HybridCLRSettings.instance;
             settings.enable = true;
             settings.hotUpdateAssemblyDefinitions = AppendDistinct(
                 settings.hotUpdateAssemblyDefinitions,
                 hotUpdateAsmdef);
-            settings.patchAOTAssemblies = AppendDistinct(
-                settings.patchAOTAssemblies,
-                patchAotAssemblies);
             HybridCLRSettings.Save();
             ConfigureAndValidate();
         }
@@ -103,6 +85,8 @@ namespace UnityRFramework.Editor
         public static void GenerateCurrentTarget()
         {
             ConfigureAndValidate();
+            string error = GetInstallationError();
+            if (error != null) throw new RFrameworkException(error);
             PrebuildCommand.GenerateAll();
             Debug.Log(
                 $"[HybridCLR] Generated code artifacts for "
@@ -135,14 +119,8 @@ namespace UnityRFramework.Editor
                     "HybridCLR entry type or code version is empty.");
             }
 
-            if (hotUpdateAssemblyNames == null
-                || hotUpdateAssemblyNames.Length == 0
-                || patchAotAssemblies == null
-                || patchAotAssemblies.Length == 0)
-            {
-                throw new RFrameworkException(
-                    "HybridCLR hot update or AOT assembly list is empty.");
-            }
+            ValidateAssemblyNames(hotUpdateAssemblyNames, "热更新");
+            ValidateAssemblyNames(patchAotAssemblies, "AOT");
 
             BuildTarget target = EditorUserBuildSettings.activeBuildTarget;
             HybridCLRPlayerBaseline.Validate(target, patchAotAssemblies);
@@ -291,27 +269,48 @@ namespace UnityRFramework.Editor
             return result.ToArray();
         }
 
-        private static string[] AppendDistinct(string[] source, string[] values)
+        internal static string GetInstallationError()
         {
-            HashSet<string> result = new HashSet<string>(
-                source ?? Array.Empty<string>(),
-                StringComparer.Ordinal);
-            foreach (string value in values)
+            var installer = new InstallerController();
+            if (installer.HasInstalledHybridCLR()
+                && installer.InstalledLibil2cppVersion == installer.PackageVersion)
             {
-                result.Add(value);
+                return null;
             }
 
-            return result.ToArray();
+            return $"请通过 HybridCLR/Installer... 安装与插件 {installer.PackageVersion} 匹配的原生环境。"
+                + "旧版 HybridCLRData 不能复用。";
         }
 
-        private static void ValidateAssetOutputRoot(string assetOutputRoot)
+        internal static void ValidateAssemblyNames(string[] names, string kind)
+        {
+            if (names == null || names.Length == 0)
+                throw new RFrameworkException($"HybridCLR {kind} 程序集清单为空。");
+
+            var unique = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string name in names)
+            {
+                if (string.IsNullOrWhiteSpace(name) || name.Trim() != name
+                    || name.IndexOfAny(new[] { '/', '\\', ':' }) >= 0
+                    || name == "." || name == ".."
+                    || name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                    || !unique.Add(name))
+                    throw new RFrameworkException($"HybridCLR {kind} 程序集名称无效或重复：'{name}'。请填写不含路径和 .dll 的名称。");
+            }
+        }
+
+        internal static void ValidateAssetOutputRoot(string assetOutputRoot)
         {
             string normalized = NormalizeAssetPath(assetOutputRoot);
-            if (!normalized.StartsWith("Assets/", StringComparison.Ordinal)
-                || normalized.Contains(".."))
+            // 暂存会重建当前平台目录，禁止根目录、相对跳转和 Windows 会截断的路径段。
+            if (string.IsNullOrEmpty(normalized)
+                || !normalized.StartsWith("Assets/", StringComparison.Ordinal)
+                || normalized.Split('/').Any(segment => string.IsNullOrWhiteSpace(segment)
+                    || segment.Trim() != segment || segment.EndsWith(".", StringComparison.Ordinal)
+                    || segment.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || segment.Contains(":")))
             {
                 throw new RFrameworkException(
-                    $"HybridCLR output root must be inside Assets: '{assetOutputRoot}'.");
+                    $"HybridCLR 输出目录必须是 Assets/ 下的有效子目录：'{assetOutputRoot}'。");
             }
         }
 

@@ -145,13 +145,15 @@ namespace UnityRFramework.Editor.Tests
             Assert.IsFalse(Await(module.ExistsAsync("slot-a")));
         }
 
-        [Test]
-        public void AutomaticSaveUsesReservedSlotAndRejectsManualOverwrite()
+        [TestCase("auto")]
+        [TestCase("Auto")]
+        [TestCase("AUTO")]
+        public void AutomaticSaveUsesReservedSlotAndRejectsManualOverwrite(string manualName)
         {
             StorageResult automatic = Await(module.SaveAutoAsync(
                 new SaveData(9, "automatic")));
             StorageResult manual = Await(module.SaveAsync(
-                StorageSlotNames.AutoSave, new SaveData(10, "manual")));
+                manualName, new SaveData(10, "manual")));
             StorageLoadResult<SaveData> loaded = Await(module.LoadAsync<SaveData>(
                 StorageSlotNames.AutoSave));
 
@@ -335,8 +337,9 @@ namespace UnityRFramework.Editor.Tests
             if (backup != null) CollectionAssert.AreEqual(backup, helper.GetBackup("backup-failure"));
         }
 
-        [Test]
-        public void BackupSharesSaveLockAndWaitingCancellationDoesNotTouchFiles()
+        [TestCase("locked")]
+        [TestCase("LOCKED")]
+        public void BackupSharesSaveLockAndWaitingCancellationDoesNotTouchFiles(string readName)
         {
             Await(module.SaveAsync("locked", new SaveData(1, "backup")));
             Await(module.SaveAsync("locked", new SaveData(2, "primary")));
@@ -350,7 +353,7 @@ namespace UnityRFramework.Editor.Tests
                 try
                 {
                     Assert.IsTrue(SpinWait.SpinUntil(() => helper.ActiveWrites > 0, TimeSpan.FromSeconds(1)));
-                    var load = module.LoadBackupAsync<SaveData>("locked", ct: loadCancellation.Token);
+                    var load = module.LoadBackupAsync<SaveData>(readName, ct: loadCancellation.Token);
                     Assert.IsFalse(load.IsCompleted, "备份读取必须等待同槽位的写锁。");
                     loadCancellation.Cancel();
                     Assert.AreEqual(StorageExceptionReason.Cancelled, Await(load).Reason);
@@ -691,11 +694,71 @@ namespace UnityRFramework.Editor.Tests
                 fileHelper.Initialize(root);
                 Await(fileHelper.WriteAtomicAsync("slot", new byte[] { 1 }, true, CancellationToken.None));
                 Await(fileHelper.WriteAtomicAsync("slot", new byte[] { 2 }, true, CancellationToken.None));
+                Await(fileHelper.WriteAtomicAsync("slot", new byte[] { 3 }, true, CancellationToken.None));
 
                 CollectionAssert.AreEqual(
-                    new byte[] { 2 }, Await(fileHelper.ReadAsync("slot", false, CancellationToken.None)));
+                    new byte[] { 3 }, Await(fileHelper.ReadAsync("slot", false, CancellationToken.None)));
                 CollectionAssert.AreEqual(
-                    new byte[] { 1 }, Await(fileHelper.ReadAsync("slot", true, CancellationToken.None)));
+                    new byte[] { 2 }, Await(fileHelper.ReadAsync("slot", true, CancellationToken.None)));
+                Assert.AreEqual(2, Directory.GetFiles(root).Length);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(gameObject);
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
+        [Test]
+        public void InterruptedBackupRotationCanBeReadAndDeletedWithoutRewriting()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "UnityRFrameworkStorageTests", Guid.NewGuid().ToString("N"));
+            var gameObject = new GameObject("StorageInterruptedBackupTest");
+            try
+            {
+                var files = gameObject.AddComponent<DefaultStorageHelper>();
+                files.Initialize(root);
+                Await(files.WriteAtomicAsync("slot", new byte[] { 1 }, true, CancellationToken.None));
+                Await(files.WriteAtomicAsync("slot", new byte[] { 2 }, true, CancellationToken.None));
+                string backup = Path.Combine(root, "slot.save.bak");
+                File.Move(backup, backup + ".previous");
+                Assert.IsTrue(Await(files.GetSlotsAsync(CancellationToken.None))[0].HasBackup);
+                CollectionAssert.AreEqual(new byte[] { 1 }, Await(files.ReadAsync("slot", true, CancellationToken.None)));
+                Assert.IsFalse(File.Exists(backup));
+                Await(files.DeleteAsync("slot", CancellationToken.None));
+                Assert.IsEmpty(Directory.GetFiles(root));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(gameObject);
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
+        [Test]
+        [Platform("Win")]
+        public void LockedPrimaryPreservesBothFilesAndAllowsRetry()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "UnityRFrameworkStorageTests", Guid.NewGuid().ToString("N"));
+            var gameObject = new GameObject("StorageLockedPrimaryTest");
+            try
+            {
+                var files = gameObject.AddComponent<DefaultStorageHelper>();
+                files.Initialize(root);
+                Await(files.WriteAtomicAsync("slot", new byte[] { 1 }, true, CancellationToken.None));
+                Await(files.WriteAtomicAsync("slot", new byte[] { 2 }, true, CancellationToken.None));
+                string primary = Path.Combine(root, "slot.save");
+                using (File.Open(primary, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    Assert.Catch<IOException>(() => Await(files.WriteAtomicAsync(
+                        "slot", new byte[] { 3 }, true, CancellationToken.None)));
+                }
+                CollectionAssert.AreEqual(new byte[] { 2 }, File.ReadAllBytes(primary));
+                CollectionAssert.AreEqual(new byte[] { 1 }, File.ReadAllBytes(primary + ".bak"));
+                Assert.AreEqual(2, Directory.GetFiles(root).Length);
+                Await(files.WriteAtomicAsync("slot", new byte[] { 3 }, true, CancellationToken.None));
+                CollectionAssert.AreEqual(new byte[] { 3 }, File.ReadAllBytes(primary));
+                CollectionAssert.AreEqual(new byte[] { 2 }, File.ReadAllBytes(primary + ".bak"));
             }
             finally
             {

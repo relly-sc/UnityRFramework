@@ -1,8 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using HybridCLR.Editor;
-using HybridCLR.Editor.Settings;
+using HybridCLR;
 using Obfuz.Settings;
 using Obfuz4HybridCLR;
 using UnityEditor;
@@ -215,8 +214,7 @@ namespace UnityRFramework.Editor
                         StepGroup)
                     : BuildValidationIssue.Error(
                         StepCode,
-                        "AOT 基线缺失，请先执行 HybridCLR/ObfuzExtension/GenerateAll "
-                        + "建立基线后再执行 HotUpdate。",
+                        "缺少 AOT 基线，请先构建正式 Player 再执行 HotUpdate。",
                         StepGroup));
             }
         }
@@ -260,7 +258,7 @@ namespace UnityRFramework.Editor
 
             try
             {
-                string obfuscatedDir = GetObfuscatedOutputDir(context);
+                string obfuscatedDir = PrebuildCommandExt.GetObfuscatedHotUpdateAssemblyOutputPath(context.Target);
                 if (Directory.Exists(obfuscatedDir))
                 {
                     Directory.Delete(obfuscatedDir, true);
@@ -316,23 +314,6 @@ namespace UnityRFramework.Editor
                 hybridSettings.OutputAssetRoot,
                 context.Target.ToString(),
                 "Assemblies");
-        }
-
-        /// <summary>
-        /// 计算 Obfuz 热更混淆输出目录（工程根/Library/Obfuz/目标/...）。
-        /// 与 HybridCLR 热更输入目录（HybridCLRData/HotUpdateDlls）分处不同目录，
-        /// 满足 ObfuscateUtil 的禁同目录约束。
-        /// </summary>
-        /// <param name="context">构建上下文。</param>
-        /// <returns>混淆输出目录绝对路径。</returns>
-        private static string GetObfuscatedOutputDir(BuildPipelineContext context)
-        {
-            return Path.Combine(
-                context.ProjectRoot,
-                "Library",
-                "Obfuz",
-                context.Target.ToString(),
-                "ObfuscatedHotUpdateAssemblies");
         }
 
         /// <summary>
@@ -423,15 +404,12 @@ namespace UnityRFramework.Editor
 
     /// <summary>
     /// Player/Release 的 Obfuz 与 HybridCLR 联合准备步骤。
-    /// 首次构建时自动执行官方 GenerateAll，建立混淆程序集对应的 AOT 基线、
+    /// 构建正式 Player 前执行官方 GenerateAll，生成混淆程序集对应的
     /// MethodBridge 和 AOT 泛型引用。
     /// </summary>
     public sealed class ObfuzPlayerPrepareStep : BuildPipelineStepBase,
         IAutomaticBuildPipelineStep
     {
-        private const string NeedsFinalRebuildKey =
-            "UnityRFramework.Obfuz.ReleaseNeedsFinalRebuild";
-
         public override string Id => "obfuz.prepare-player";
 
         public override string DisplayName => "Obfuz Player 准备";
@@ -471,123 +449,15 @@ namespace UnityRFramework.Editor
         {
             try
             {
-                // GenerateAll 中的 GenerateStripedAOTDlls 依赖已经完成的 IL2CPP
-                // Player。第一次进入 Release 时先使用普通 HybridCLR 准备建立基线，
-                // 由后置的 ObfuzPlayerRebuildStep 在首轮 Player 完成后调用联合入口。
+                // 10.x 联合入口自己执行临时裁剪，先生成桥接代码，再构建正式 Player。
                 HybridCLRArtifactBuilder.ConfigureAndValidate();
-                string[] patchAotAssemblies =
-                    HybridCLRSettings.Instance.patchAOTAssemblies;
-                bool baselineIsCurrent =
-                    HybridCLRPlayerBaseline.IsCurrent(
-                        context.Target,
-                        patchAotAssemblies);
-                SessionState.SetBool(NeedsFinalRebuildKey, !baselineIsCurrent);
-                // 首轮 Player 必须先完成 IL2CPP，不能在这里调用
-                // HybridCLR Generate/All；该入口会读取尚不存在的裁剪后 AOT DLL。
-                // 联合 GenerateAll 由后置重建步骤在首轮 Player 成功后执行。
-                return BuildStepResult.Succeeded(
-                    baselineIsCurrent
-                        ? "Obfuz Player 准备完成：检测到现有 AOT 基线未变化，"
-                            + "后续将跳过重复的联合 Player 重建。"
-                        : "Obfuz Player 首轮准备完成：将先建立最新 AOT 基线，"
-                            + "随后执行联合准备并重建最终 Player。 ");
+                PrebuildCommandExt.GenerateAll();
+                return BuildStepResult.Succeeded("Obfuz 与 HybridCLR 联合生成完成。");
             }
             catch (Exception exception)
             {
                 return BuildStepResult.Failed(
                     $"Obfuz Player 准备失败：{exception.Message}",
-                    exception);
-            }
-        }
-    }
-
-    /// <summary>
-    /// 首轮 Player 完成后的 Obfuz 联合准备与最终 Player 重建步骤。
-    /// 首轮 Player 只用于生成最新 AOT 基线；本步骤随后执行官方
-    /// HybridCLR/ObfuzExtension/GenerateAll，并重新构建最终 Player。
-    /// </summary>
-    public sealed class ObfuzPlayerRebuildStep : BuildPipelineStepBase,
-        IAutomaticBuildPipelineStep
-    {
-        private const string NeedsFinalRebuildKey =
-            "UnityRFramework.Obfuz.ReleaseNeedsFinalRebuild";
-
-        public override string Id => "obfuz.rebuild-player";
-
-        public override string DisplayName => "Obfuz 重建 Player";
-
-        public override BuildPipelineStage Stage => BuildPipelineStage.BuildPlayer;
-
-        public override int Order => 31;
-
-        public override bool TriggersCompilation => true;
-
-        public override bool CallsBuildPipeline => true;
-
-        public override IReadOnlyList<string> Dependencies =>
-            new[] { "core.build-player", "obfuz.prepare-player" };
-
-        public bool ShouldInclude(
-            UnityRFrameworkBuildProfile profile,
-            BuildRecipe recipe)
-        {
-            return profile != null
-                && (recipe == BuildRecipe.Player || recipe == BuildRecipe.Release)
-                && BuildStepConfigLocator.HasEnabledEntry(profile, "hybridclr")
-                && BuildStepConfigLocator.HasEnabledEntry(profile, "obfuz");
-        }
-
-        public override bool CanRun(BuildPipelineContext context)
-        {
-            return context != null
-                && ShouldInclude(context.Profile, context.Recipe);
-        }
-
-        public override void Validate(
-            BuildPipelineContext context,
-            ICollection<BuildValidationIssue> issues)
-        {
-        }
-
-        public override BuildStepResult Execute(BuildPipelineContext context)
-        {
-            try
-            {
-                if (!SessionState.GetBool(NeedsFinalRebuildKey, true))
-                {
-                    return BuildStepResult.Succeeded(
-                        "Obfuz 最终 Player 重建已跳过：AOT 基线与当前构建一致。 ");
-                }
-
-                PrebuildCommandExt.GenerateAll();
-                BuildPlayerOptions options =
-                    BuildPlayerOptionsFactory.Create(context);
-                UnityEditor.Build.Reporting.BuildReport report =
-                UnityEditor.BuildPipeline.BuildPlayer(options);
-                if (report == null
-                    || report.summary.result != UnityEditor.Build.Reporting.BuildResult.Succeeded)
-                {
-                    string message = report == null
-                        ? "Unity 返回空 BuildReport。"
-                        : $"结果：{report.summary.result}，错误：{report.summary.totalErrors}。";
-                    return BuildStepResult.Failed(
-                        "Obfuz 最终 Player 重建失败：" + message,
-                        null);
-                }
-
-                string mappingArchive = ObfuzMappingArchive.Archive(context);
-
-                return BuildStepResult.Succeeded(
-                    "Obfuz 联合准备完成，并已基于最新 AOT 基线重建最终 Player："
-                    + options.locationPathName
-                    + (mappingArchive == null
-                        ? string.Empty
-                        : $" 映射已归档到 {mappingArchive}。"));
-            }
-            catch (Exception exception)
-            {
-                return BuildStepResult.Failed(
-                    "Obfuz 联合准备或最终 Player 重建失败：" + exception.Message,
                     exception);
             }
         }

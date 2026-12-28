@@ -63,7 +63,7 @@ namespace UnityRFramework.Editor.Tests
                 "Expansion.YooAsset.Demo", "Expansion.HybridCLR", "Expansion.HybridCLR.Demo" }, plan.Select(s => s.name));
             CollectionAssert.AreEquivalent(new[] { "com.tuyoogame.yooasset", "com.cysharp.unitask", "com.code-philosophy.hybridclr" },
                 catalog.GetPackages(plan).Select(p => p.name));
-            Assert.That(catalog.GetPackages(plan).Single(p => p.name.EndsWith("hybridclr")).version, Is.EqualTo("8.13.0"));
+            Assert.That(catalog.GetPackages(plan).Single(p => p.name.EndsWith("hybridclr")).version, Is.EqualTo("10.0.0"));
         }
 
         [Test]
@@ -75,6 +75,11 @@ namespace UnityRFramework.Editor.Tests
             var joint = catalog.Resolve(new[] { "Expansion.Obfuz.HybridCLR" });
             CollectionAssert.AreEqual(new[] { "Expansion.Obfuz", "Expansion.HybridCLR", "Expansion.Obfuz.HybridCLR" }, joint.Select(s => s.name));
             CollectionAssert.AreEquivalent(new[] { "com.code-philosophy.obfuz", "com.code-philosophy.hybridclr", "com.code-philosophy.obfuz4hybridclr" }, catalog.GetPackages(joint).Select(p => p.name));
+            var plugins = catalog.GetPackages(joint).ToDictionary(p => p.name);
+            Assert.That(plugins["com.code-philosophy.obfuz"].version, Is.EqualTo("4.0.0"));
+            var bridge = plugins["com.code-philosophy.obfuz4hybridclr"];
+            Assert.That(bridge.version, Is.EqualTo("4.0.0"));
+            StringAssert.EndsWith("#2fd1dd59392ce48c0064d0d8036a41e018771fcb", bridge.url);
         }
 
         [Test]
@@ -82,13 +87,31 @@ namespace UnityRFramework.Editor.Tests
         {
             Assert.That(catalog.GetPackages(catalog.Resolve(new[] { "Sample.Demo" })), Is.Empty);
             Assert.That(catalog.GetPackages(catalog.Resolve(new[] { "Expansion.UI.Demo" })), Is.Empty);
+            var tools = catalog.Resolve(new[] { "Sample.Utilities", "Sample.Security" });
+            Assert.That(tools.Length, Is.EqualTo(2));
+            Assert.That(catalog.GetPackages(tools), Is.Empty);
+        }
+
+        [TestCase("StorageAcceptanceSceneGenerator", "Sample.Storage")]
+        [TestCase("SecurityAcceptanceSceneGenerator", "Sample.Security")]
+        [TestCase("UIAcceptanceSceneGenerator", "Sample.UI")]
+        [TestCase("UIInteractionAcceptanceSceneGenerator", "Expansion.UI.Demo")]
+        public void SampleGenerators_ResolveTheImportedFolderAndEntryPrefab(string generator, string sample)
+        {
+            var assets = SampleSceneAssets.Resolve(generator);
+            StringAssert.EndsWith("/" + sample, assets.Root);
+            Assert.IsTrue(AssetDatabase.IsValidFolder(assets.Root));
+            Assert.IsTrue(PrefabUtility.IsPartOfPrefabAsset(assets.FrameworkPrefab));
+            Assert.AreEqual("UnityRFramework", assets.FrameworkPrefab.name);
+            Assert.Throws<ArgumentException>(() => assets.EnsureFolder("../Outside"));
         }
 
         [Test]
         public void PackageVersion_OnlyRequiresMatchingVersion()
         {
             var dependency = catalog.packages.Single(p => p.name == "com.code-philosophy.hybridclr");
-            Assert.That(dependency.Matches("8.13.0"), Is.True);
+            Assert.That(dependency.Matches("10.0.0"), Is.True);
+            Assert.That(dependency.Matches("8.13.0"), Is.False);
             Assert.That(dependency.Matches("9.0.3"), Is.False);
             Assert.That(dependency.Matches(null), Is.False);
         }
@@ -107,6 +130,47 @@ namespace UnityRFramework.Editor.Tests
                 new[] { dependency.url }, true, _ => PackageSource.Git));
             Assert.DoesNotThrow(() => FrameworkSamplesInstaller.ValidateChanges(changes,
                 new[] { dependency.url }, false, _ => PackageSource.Git));
+        }
+
+        [Test]
+        public void MigrationRequiresUpdatingAnExistingBridgeWithBothPlugins()
+        {
+            foreach (string name in new[] { "Expansion.HybridCLR", "Expansion.Obfuz" })
+                Assert.Throws<InvalidOperationException>(() =>
+                    FrameworkSamplesInstaller.CheckLegacyImports(null, new[] { name }, false, true));
+            var joint = catalog.Resolve(new[] { "Expansion.Obfuz.HybridCLR" });
+            Assert.DoesNotThrow(() =>
+                FrameworkSamplesInstaller.CheckLegacyImports(null, joint.Select(s => s.name), false, true));
+        }
+
+        [TestCase("Sample.Camera", "Sample.Utilities", true)]
+        [TestCase("Sample.Messenger", "Sample.Utilities", true)]
+        [TestCase("Expansion.Platform.Windows", "Sample.Utilities", true)]
+        [TestCase("Expansion.HybridCLR", "Expansion.HybridCLR", false)]
+        [TestCase("Expansion.HybridCLR.Demo", "Expansion.HybridCLR", false)]
+        [TestCase("Expansion.Obfuz.HybridCLR", "Expansion.HybridCLR", false)]
+        [TestCase("Expansion.Obfuz", "Expansion.Obfuz", false)]
+        public void MigrationStopsBeforeCompilingIncompatibleSources(string oldName, string requested, bool import)
+        {
+            string root = Path.Combine(Path.GetTempPath(), "UrfMigration-" + Guid.NewGuid().ToString("N"));
+            string old = Path.Combine(root, "1.12.3", oldName, "Scripts");
+            string path = Path.Combine(old, "User.cs");
+            try
+            {
+                Directory.CreateDirectory(old);
+                File.WriteAllText(path, "custom");
+                var error = Assert.Throws<InvalidOperationException>(() =>
+                    FrameworkSamplesInstaller.CheckLegacyImports(root, new[] { requested }, import, false));
+                StringAssert.Contains(oldName, error.Message);
+                Assert.AreEqual("custom", File.ReadAllText(path));
+                FrameworkSamplesInstaller.CheckLegacyImports(root, new[] { "Sample.Demo" }, true, false);
+                File.Delete(path);
+                string current = Path.Combine(root, "2.0.0", requested);
+                Directory.CreateDirectory(current);
+                File.WriteAllText(Path.Combine(current, "New.cs"), "");
+                FrameworkSamplesInstaller.CheckLegacyImports(root, new[] { requested }, import, false);
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
         }
 
         [Test]
@@ -141,8 +205,9 @@ namespace UnityRFramework.Editor.Tests
         public void SamplesVersion_IsIndependentAndSupportsNewerCompatibleCore()
         {
             Assert.That(catalog.samplesVersion, Is.Not.EqualTo(string.Empty));
-            Assert.That(FrameworkSampleCatalog.IsVersionAtLeast("1.12.2", catalog.samplesMinimumFrameworkVersion), Is.True);
-            Assert.That(FrameworkSampleCatalog.IsVersionAtLeast("1.12.0", catalog.samplesMinimumFrameworkVersion), Is.False);
+            Assert.That(FrameworkSampleCatalog.IsVersionAtLeast(catalog.frameworkVersion, catalog.samplesMinimumFrameworkVersion), Is.True);
+            Assert.That(FrameworkSampleCatalog.IsVersionAtLeast("1.13.6", "1.13.5"), Is.True);
+            Assert.That(FrameworkSampleCatalog.IsVersionAtLeast("1.13.4", catalog.samplesMinimumFrameworkVersion), Is.False);
         }
 
         [Test]

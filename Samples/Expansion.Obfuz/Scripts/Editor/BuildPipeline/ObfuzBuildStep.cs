@@ -76,7 +76,8 @@ namespace UnityRFramework.Editor
         public override string Id => "obfuz.validate-player";
         public override string DisplayName => "检查 Player 混淆";
         public override BuildPipelineStage Stage => BuildPipelineStage.PreparePlayer;
-        public override int Order => 24;
+        // 联合生成会先构建一次临时裁剪工程，必须在其回调结束后再清空结果。
+        public override int Order => 26;
         public bool ShouldInclude(UnityRFrameworkBuildProfile profile, BuildRecipe recipe) =>
             (recipe == BuildRecipe.Player || recipe == BuildRecipe.Release)
             && BuildStepConfigLocator.HasEnabledEntry(profile, "obfuz");

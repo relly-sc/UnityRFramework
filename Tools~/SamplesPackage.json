@@ -1,7 +1,7 @@
 {
   "name": "com.relly-sc.unityrframework.samples",
-  "version": "1.12.4",
-  "minimumFrameworkVersion": "1.12.1",
+  "version": "2.0.0",
+  "minimumFrameworkVersion": "2.0.0",
   "displayName": "UnityRFramework Samples",
   "description": "UnityRFramework 官方示例、验收场景与可选扩展。按需导入，不属于框架核心运行依赖。",
   "documentationUrl": "https://github.com/relly-sc/UnityRFramework-Samples/blob/main/README.md",
@@ -34,6 +34,16 @@
       "path": "Samples~/Sample.Storage"
     },
     {
+      "displayName": "Sample.Security",
+      "description": "独立安全数值验收场景，对比普通整数与受保护整数，演示数值变更和篡改事件。",
+      "path": "Samples~/Sample.Security"
+    },
+    {
+      "displayName": "Sample.Utilities",
+      "description": "轻量脚本工具集，含环绕相机、物体朝向、UGUI 拖拽与焦点导航、窗口点击、布局、截图、分辨率、光标、只读字段、消息和 Windows 程序启动。无需第三方插件。",
+      "path": "Samples~/Sample.Utilities"
+    },
+    {
       "displayName": "Sample.UI",
       "description": "内置 UI 模块的独立 UGUI 验收场景，覆盖实际层级、同层顺序、栈顶返回、全屏遮挡、场景 UI 和强类型参数。",
       "path": "Samples~/Sample.UI"
@@ -50,7 +60,7 @@
     },
     {
       "displayName": "Expansion.HybridCLR",
-      "description": "HybridCLR 代码热更新通用加载扩展，提供清单、AOT 元数据、程序集入口契约与产物准备工具。安装工具自动安装固定版本插件，本机原生环境仍需通过 HybridCLR/Installer 初始化。",
+      "description": "HybridCLR 10.0.0 代码热更新扩展，提供清单、AOT 元数据、程序集入口契约与产物准备工具。安装工具自动安装固定版本插件，本机原生环境仍需通过 HybridCLR/Installer 初始化。",
       "path": "Samples~/Expansion.HybridCLR"
     },
     {
@@ -65,7 +75,7 @@
     },
     {
       "displayName": "Expansion.Obfuz.HybridCLR",
-      "description": "Obfuz 与 HybridCLR 的可选联合构建扩展，处理热更程序集混淆、AOT 基线和最终 Player 重建；自动安装基础扩展及固定版本 Obfuz4HybridCLR。普通 Player 无需导入。",
+      "description": "Obfuz 与 HybridCLR 的可选联合构建扩展，在构建 Player 前联合生成桥接代码，并处理热更程序集混淆与 AOT 基线；自动安装基础扩展及固定版本 Obfuz4HybridCLR。普通 Player 无需导入。",
       "path": "Samples~/Expansion.Obfuz.HybridCLR"
     },
     {

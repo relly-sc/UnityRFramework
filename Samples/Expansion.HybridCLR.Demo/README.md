@@ -15,9 +15,11 @@
 2. `Expansion.YooAsset`，并安装 YooAsset 3.0.5+
 3. `Expansion.UniTask`，并安装 UniTask
 4. `Expansion.YooAsset.Demo`
-5. `Expansion.HybridCLR`，并安装 HybridCLR 8.13.0+
+5. `Expansion.HybridCLR`，固定安装 HybridCLR 10.0.0
 6. `Expansion.HybridCLR.Demo`
 7. 执行 `HybridCLR/Installer...` 完成 HybridCLR 本机初始化
+
+升级到 2.0.0 时先备份并移出旧版扩展和 Demo，重新安装匹配的原生环境，再按首次构建流程重建主包及资源。不能沿用旧版 Player 或 AOT 基线。Demo 菜单使用自身的必需 AOT 程序集列表（Required AOT Assemblies，译名，`RequiredAotAssemblies`）；框架构建工具则读取步骤配置资产的 AOT 补充元数据程序集（Patch AOT Assemblies，`PatchAotAssemblies`）。
 
 ## 首次构建
 
@@ -29,7 +31,7 @@
 3. 为 `ExpansionHybridCLRDemoPackage` 准备内置目录。全部资源远程时，通过
    `UnityRFramework/Expansion/YooAsset/内置资源清单工具` 选择该 Package 并生成空
    `BuiltinCatalog`；存在内置 Bundle 时，按实际内置文件生成 Catalog。不能复用
-   `ExpansionHybridCLRDemoPackage` 的 Catalog。
+   纯资源 Demo 的 `ExpansionDemoPackage` 的 Catalog。
 4. 构建该平台 Player。此步骤会生成与该 Player 严格对应的裁剪后 AOT 程序集。
 5. 执行
    `UnityRFramework/Expansion/HybridCLR Demo/构建 Host Package`。工具只重编热更新 DLL，
@@ -75,7 +77,7 @@ Settings 第一项。HybridCLR Demo 仍复用 Expansion.YooAsset.Demo 的业务�
 ## 验收边界
 
 - EditorSimulate：验证 Manifest、入口实例化、热更新 UI 和进入 Demo。
-- Windows IL2CPP Player：完成 v1 首次下载、软重启、v2 差量下载和完整进程重启验收。
+- 旧版 Windows IL2CPP Player 已完成 v1 首次下载、软重启、v2 差量下载和完整进程重启验收。HybridCLR 10.0.0 组合需重新验证。
 - Android 等平台：必须重新生成对应平台 DLL、AOT 元数据和 YooAsset Bundle，不能复用
   Windows 产物。
 

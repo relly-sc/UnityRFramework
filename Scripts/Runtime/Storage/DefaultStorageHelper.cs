@@ -14,6 +14,7 @@ namespace UnityRFramework.Runtime
     {
         private const string SaveExtension = ".save";
         private const string BackupExtension = ".bak";
+        private const string PreviousBackupExtension = ".bak.previous";
         private const string TemporaryExtension = ".tmp";
 
         private string rootDirectory;
@@ -44,7 +45,7 @@ namespace UnityRFramework.Runtime
             string slotName, byte[] data, bool createBackup, CancellationToken ct)
         {
             if (data == null) throw new ArgumentNullException(nameof(data));
-            string target = GetPath(slotName, false);
+            string target = GetPath(slotName);
             string backup = target + BackupExtension;
             string temporary = target + TemporaryExtension;
             Directory.CreateDirectory(rootDirectory);
@@ -73,7 +74,8 @@ namespace UnityRFramework.Runtime
         public override async Task<byte[]> ReadAsync(
             string slotName, bool backup, CancellationToken ct)
         {
-            string path = GetPath(slotName, backup);
+            string target = GetPath(slotName);
+            string path = backup ? GetReadableBackup(target) : target;
             using (FileStream stream = new FileStream(
                 path, FileMode.Open, FileAccess.Read, FileShare.Read,
                 81920, FileOptions.Asynchronous | FileOptions.SequentialScan))
@@ -100,9 +102,10 @@ namespace UnityRFramework.Runtime
         public override Task DeleteAsync(string slotName, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            string target = GetPath(slotName, false);
+            string target = GetPath(slotName);
             DeleteIfExists(target);
             DeleteIfExists(target + BackupExtension);
+            DeleteIfExists(target + PreviousBackupExtension);
             DeleteIfExists(target + TemporaryExtension);
             return Task.CompletedTask;
         }
@@ -111,7 +114,7 @@ namespace UnityRFramework.Runtime
         public override Task<bool> ExistsAsync(string slotName, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            return Task.FromResult(File.Exists(GetPath(slotName, false)));
+            return Task.FromResult(File.Exists(GetPath(slotName)));
         }
 
         /// <inheritdoc />
@@ -134,7 +137,7 @@ namespace UnityRFramework.Runtime
                     Path.GetFileNameWithoutExtension(path),
                     info.Length,
                     info.LastWriteTimeUtc,
-                    File.Exists(path + BackupExtension)));
+                    File.Exists(GetReadableBackup(path))));
             }
             return Task.FromResult<IReadOnlyList<StorageSlotInfo>>(result);
         }
@@ -150,30 +153,27 @@ namespace UnityRFramework.Runtime
 
             if (createBackup)
             {
-                DeleteIfExists(backup);
+                // 先保留旧备份。主档被占用或平台不支持替换时，仍能恢复原来的两份文件。
+                string previous = target + PreviousBackupExtension;
+                if (File.Exists(backup))
+                {
+                    DeleteIfExists(previous);
+                    File.Move(backup, previous);
+                }
                 try
                 {
-                    File.Replace(temporary, target, backup, true);
-                    return;
-                }
-                catch (PlatformNotSupportedException)
-                {
-                }
-                catch (IOException)
-                {
-                    // 部分移动平台文件系统不支持 Replace，使用可恢复的移动流程。
-                }
-
-                File.Move(target, backup);
-                try
-                {
-                    File.Move(temporary, target);
+                    ReplaceWithBackup(temporary, target, backup);
                 }
                 catch
                 {
-                    if (!File.Exists(target) && File.Exists(backup)) File.Move(backup, target);
+                    if (!File.Exists(backup) && File.Exists(previous)) File.Move(previous, backup);
                     throw;
                 }
+
+                // 新主档与备份都已提交，清理失败留给下次轮换，不能误报本次保存失败。
+                try { DeleteIfExists(previous); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
                 return;
             }
 
@@ -192,14 +192,47 @@ namespace UnityRFramework.Runtime
             }
         }
 
-        private string GetPath(string slotName, bool backup)
+        private static void ReplaceWithBackup(string temporary, string target, string backup)
+        {
+            try
+            {
+                File.Replace(temporary, target, backup, true);
+                return;
+            }
+            catch (PlatformNotSupportedException) { }
+            catch (IOException) when (File.Exists(temporary) && File.Exists(target) && !File.Exists(backup))
+            {
+                // 部分移动平台不支持 Replace，仅在文件仍处于初始状态时尝试移动。
+            }
+
+            File.Move(target, backup);
+            try
+            {
+                File.Move(temporary, target);
+            }
+            catch
+            {
+                if (!File.Exists(target) && File.Exists(backup)) File.Move(backup, target);
+                throw;
+            }
+        }
+
+        private static string GetReadableBackup(string target)
+        {
+            // 上次轮换若被进程退出打断，读档也能找到尚未归位的旧备份。
+            string backup = target + BackupExtension;
+            string previous = target + PreviousBackupExtension;
+            return !File.Exists(backup) && File.Exists(previous) ? previous : backup;
+        }
+
+        private string GetPath(string slotName)
         {
             if (string.IsNullOrEmpty(rootDirectory))
             {
                 throw new RFrameworkException("Storage helper is not initialized.");
             }
 
-            string fileName = slotName + SaveExtension + (backup ? BackupExtension : string.Empty);
+            string fileName = slotName + SaveExtension;
             string path = Path.GetFullPath(Path.Combine(rootDirectory, fileName));
             string root = rootDirectory.TrimEnd(
                 Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)

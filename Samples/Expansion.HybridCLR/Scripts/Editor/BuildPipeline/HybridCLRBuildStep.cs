@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
-using HybridCLR.Editor;
-using HybridCLR.Editor.Settings;
+using HybridCLR;
+using HybridCLR.Settings;
 using RFramework;
 
 namespace UnityRFramework.Editor
@@ -49,7 +49,7 @@ namespace UnityRFramework.Editor
             // 避免同一校验结果在窗口中重复出现。
             if (context != null && context.Recipe == BuildRecipe.Player)
             {
-                HybridCLRBuildValidation.ValidatePluginSettings(issues);
+                HybridCLRBuildValidation.ValidatePluginSettings(context.Profile, issues);
             }
         }
 
@@ -68,7 +68,6 @@ namespace UnityRFramework.Editor
                         + "HybridCLR/ObfuzExtension/GenerateAll。 ");
                 }
 
-                HybridCLRArtifactBuilder.ConfigureAndValidate();
                 HybridCLRArtifactBuilder.GenerateCurrentTarget();
                 return BuildStepResult.Succeeded(
                     $"HybridCLR Player 代码产物已生成，目标：{context.Target}。");
@@ -113,12 +112,12 @@ namespace UnityRFramework.Editor
 
         /// <inheritdoc />
         bool IBuildIntegrationActivationController.IsEnabled =>
-            HybridCLRSettings.Instance.enable;
+            HybridCLRSettings.instance.enable;
 
         /// <inheritdoc />
         void IBuildIntegrationActivationController.SetEnabled(bool enabled)
         {
-            HybridCLRSettings settings = HybridCLRSettings.Instance;
+            HybridCLRSettings settings = HybridCLRSettings.instance;
             if (settings.enable == enabled)
             {
                 return;
@@ -217,22 +216,16 @@ namespace UnityRFramework.Editor
                     StepGroup));
             }
 
-            if (string.IsNullOrWhiteSpace(settings.OutputAssetRoot)
-                || (!settings.OutputAssetRoot.Equals(
-                        "Assets",
-                        StringComparison.Ordinal)
-                    && !settings.OutputAssetRoot.StartsWith(
-                        "Assets/",
-                        StringComparison.Ordinal)))
+            try
             {
-                issues.Add(BuildValidationIssue.Error(
-                    StepCode,
-                    "HybridCLR 步骤配置的 OutputAssetRoot 必须以 Assets/ 开头，"
-                    + "当前值：" + settings.OutputAssetRoot + "。",
-                    StepGroup));
+                HybridCLRArtifactBuilder.ValidateAssetOutputRoot(settings.OutputAssetRoot);
+            }
+            catch (RFrameworkException exception)
+            {
+                issues.Add(BuildValidationIssue.Error(StepCode, exception.Message, StepGroup));
             }
 
-            HybridCLRBuildValidation.ValidatePluginSettings(issues);
+            HybridCLRBuildValidation.ValidatePluginSettings(context.Profile, issues);
         }
 
         /// <summary>
@@ -266,40 +259,19 @@ namespace UnityRFramework.Editor
 
             try
             {
-                // 校验并启用 HybridCLR 设置；要求已配置热更与 AOT 程序集。
+                // 校验并启用 HybridCLR 设置。
                 HybridCLRArtifactBuilder.ConfigureAndValidate();
 
                 string codeVersion = string.IsNullOrWhiteSpace(settings.CodeVersion)
                     ? DateTime.Now.ToString("yyyy-MM-dd-HHmmss")
                     : settings.CodeVersion.Trim();
 
-                // 程序集清单以 HybridCLRSettings 为唯一事实源，不在步骤配置中
-                // 维护平行副本；缺失时直接失败并引导到插件设置窗口。
-                string[] hotUpdateAssemblies = SettingsUtil
-                    .HotUpdateAssemblyNamesExcludePreserved
-                    .ToArray();
-                if (hotUpdateAssemblies.Length == 0)
-                {
-                    throw new RFrameworkException(
-                        "HybridCLR 未配置热更新程序集（hotUpdateAssemblyDefinitions），"
-                        + "请在 HybridCLR Settings 中配置。");
-                }
-
-                string[] patchAotAssemblies =
-                    HybridCLRSettings.Instance.patchAOTAssemblies;
-                if (patchAotAssemblies == null || patchAotAssemblies.Length == 0)
-                {
-                    throw new RFrameworkException(
-                        "HybridCLR 未配置 AOT 补充元数据程序集（patchAOTAssemblies），"
-                        + "请在 HybridCLR Settings 中配置。");
-                }
-
                 string targetName = HybridCLRArtifactBuilder.CompileAndStage(
                     settings.OutputAssetRoot,
                     settings.EntryTypeName,
                     codeVersion,
-                    hotUpdateAssemblies,
-                    patchAotAssemblies,
+                    SettingsUtil.HotUpdateAssemblyNamesExcludePreserved.ToArray(),
+                    settings.PatchAotAssemblies,
                     settings.IncludePdb);
                 return BuildStepResult.Succeeded(
                     $"HybridCLR 热更产物已生成：代码版本 {codeVersion}，"
@@ -327,6 +299,7 @@ namespace UnityRFramework.Editor
         private const string StepGroup = "构建步骤";
 
         public static void ValidatePluginSettings(
+            UnityRFrameworkBuildProfile profile,
             ICollection<BuildValidationIssue> issues)
         {
             if (issues == null)
@@ -343,15 +316,18 @@ namespace UnityRFramework.Editor
                     StepGroup));
             }
 
-            string[] patchAotAssemblies =
-                HybridCLRSettings.Instance.patchAOTAssemblies;
-            if (patchAotAssemblies == null || patchAotAssemblies.Length == 0)
+            try
             {
-                issues.Add(BuildValidationIssue.Error(
-                    StepCode,
-                    "HybridCLR 未配置 AOT 补充元数据程序集（patchAOTAssemblies），"
-                    + "请在 HybridCLR Settings 中配置。",
-                    StepGroup));
+                var config = BuildStepConfigLocator.GetConfiguration<HybridClrBuildConfiguration>(
+                    profile, "hybridclr");
+                HybridCLRArtifactBuilder.ValidateAssemblyNames(config?.PatchAotAssemblies, "AOT");
+                string installationError = HybridCLRArtifactBuilder.GetInstallationError();
+                if (installationError != null)
+                    issues.Add(BuildValidationIssue.Error(StepCode, installationError, StepGroup));
+            }
+            catch (Exception exception)
+            {
+                issues.Add(BuildValidationIssue.Error(StepCode, exception.Message, StepGroup));
             }
         }
     }

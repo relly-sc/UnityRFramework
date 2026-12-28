@@ -201,8 +201,9 @@ namespace UnityRFramework.Editor.Tests
                 Assert.That(FindStep("obfuz.finalize-player").Execute(null).Status, Is.EqualTo(BuildStepStatus.Failed));
                 step.GetMethod("RecordPlayerResult", flags).Invoke(null, new object[] { true });
                 Assert.That(step.GetProperty("PlayerSucceeded", flags).GetValue(null), Is.True);
-                step.GetMethod("ResetPlayerResult", flags).Invoke(null, null);
+                FindStep("obfuz.validate-player").Execute(null);
                 Assert.That(step.GetProperty("PlayerSucceeded", flags).GetValue(null), Is.False);
+                Assert.That(FindStep("obfuz.finalize-player").Execute(null).Status, Is.EqualTo(BuildStepStatus.Failed));
             }
             finally { SessionState.SetString(key, previous); }
         }
@@ -241,7 +242,8 @@ namespace UnityRFramework.Editor.Tests
                     "OutputAssetRoot",
                     "EntryTypeName",
                     "CodeVersion",
-                    "IncludePdb"
+                    "IncludePdb",
+                    "PatchAotAssemblies"
                 },
                 Array.ConvertAll(fields, field => field.Name));
         }
@@ -527,6 +529,12 @@ namespace UnityRFramework.Editor.Tests
                 const string finalId = "yooasset.finalize-player";
                 bool finalPlayer = recipe == BuildRecipe.Release && hybridEnabled && copyOption != "None";
                 Assert.That(plan.Contains(finalId), Is.EqualTo(finalPlayer));
+                if (hybridEnabled && (recipe == BuildRecipe.Player || recipe == BuildRecipe.Release))
+                {
+                    Assert.That(plan.Contains("obfuz.prepare-player"), Is.True);
+                    Assert.That(IndexOf(plan.StepIds, "obfuz.prepare-player"), Is.LessThan(IndexOf(plan.StepIds, "obfuz.validate-player")));
+                    Assert.That(IndexOf(plan.StepIds, "obfuz.validate-player"), Is.LessThan(IndexOf(plan.StepIds, "core.build-player")));
+                }
                 if (recipe == BuildRecipe.Release)
                 {
                     Assert.That(IndexOf(plan.StepIds, "config"), Is.LessThan(IndexOf(plan.StepIds, "yooasset")));
@@ -536,7 +544,8 @@ namespace UnityRFramework.Editor.Tests
                     }
                     else
                     {
-                        Assert.That(IndexOf(plan.StepIds, "obfuz.rebuild-player"), Is.LessThan(IndexOf(plan.StepIds, "hybridclr")));
+                        Assert.That(plan.Contains("obfuz.rebuild-player"), Is.False);
+                        Assert.That(IndexOf(plan.StepIds, "core.build-player"), Is.LessThan(IndexOf(plan.StepIds, "hybridclr")));
                         Assert.That(IndexOf(plan.StepIds, "hybridclr"), Is.LessThan(IndexOf(plan.StepIds, "yooasset")));
                     }
                 }

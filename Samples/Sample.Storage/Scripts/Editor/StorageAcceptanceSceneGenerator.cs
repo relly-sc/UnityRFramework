@@ -6,6 +6,7 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
+using UnityRFramework.Editor;
 using UnityRFramework.Runtime;
 
 namespace UnityRFramework.Sample.Storage.Editor
@@ -13,9 +14,6 @@ namespace UnityRFramework.Sample.Storage.Editor
     /// <summary>生成 Storage 独立验收场景。</summary>
     public static class StorageAcceptanceSceneGenerator
     {
-        private const string Root = "Assets/UnityRFramework/Samples/Sample.Storage";
-        private const string ScenePath = Root + "/GameAssets/Scenes/StorageAcceptance.unity";
-        private const string FrameworkPrefabPath = "Assets/UnityRFramework/Prefabs/UnityRFramework.prefab";
         private const string StandardSpritePath = "UI/Skin/UISprite.psd";
         private const string BackgroundSpritePath = "UI/Skin/Background.psd";
         private const string InputFieldBackgroundPath = "UI/Skin/InputFieldBackground.psd";
@@ -25,12 +23,13 @@ namespace UnityRFramework.Sample.Storage.Editor
         [MenuItem("UnityRFramework/Samples/生成存档验收场景")]
         public static void Generate()
         {
-            EnsureFolder(Root + "/GameAssets/Scenes");
+            var assets = SampleSceneAssets.Resolve(nameof(StorageAcceptanceSceneGenerator));
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+            string scenePath = assets.EnsureFolder("GameAssets/Scenes") + "/StorageAcceptance.unity";
+
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             CreateCameraAndEventSystem();
-
-            GameObject framework = (GameObject)PrefabUtility.InstantiatePrefab(
-                AssetDatabase.LoadAssetAtPath<GameObject>(FrameworkPrefabPath));
+            GameObject framework = (GameObject)PrefabUtility.InstantiatePrefab(assets.FrameworkPrefab);
             framework.name = "UnityRFramework";
             StorageComponent storage = framework.GetComponentInChildren<StorageComponent>(true);
             ConfigureStorage(storage);
@@ -39,9 +38,10 @@ namespace UnityRFramework.Sample.Storage.Editor
                 .transform.Find("Canvas").GetComponent<Canvas>();
             StorageAcceptanceController controller = CreateInterface(canvas.transform);
             Selection.activeGameObject = controller.gameObject;
-            EditorSceneManager.SaveScene(scene, ScenePath);
+            if (!EditorSceneManager.SaveScene(scene, scenePath))
+                throw new System.IO.IOException("保存验收场景失败：" + scenePath);
             AssetDatabase.SaveAssets();
-            Debug.Log("存档验收场景已生成：" + ScenePath);
+            Debug.Log("存档验收场景已生成：" + scenePath);
         }
 
         private static void ConfigureStorage(StorageComponent storage)
@@ -276,17 +276,6 @@ namespace UnityRFramework.Sample.Storage.Editor
             rect.offsetMax = Vector2.zero;
         }
 
-        private static void EnsureFolder(string path)
-        {
-            string[] parts = path.Split('/');
-            string current = parts[0];
-            for (int i = 1; i < parts.Length; i++)
-            {
-                string next = current + "/" + parts[i];
-                if (!AssetDatabase.IsValidFolder(next)) AssetDatabase.CreateFolder(current, parts[i]);
-                current = next;
-            }
-        }
     }
 }
 

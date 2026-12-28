@@ -27,6 +27,9 @@ namespace UnityRFramework.Editor
         [Tooltip("是否包含 Portable PDB。")]
         public bool IncludePdb;
 
+        [Tooltip("随热更清单发布的裁剪后 AOT 程序集，不含 .dll 后缀。按项目实际泛型依赖增减。")]
+        public string[] PatchAotAssemblies = { "mscorlib", "System", "System.Core" };
+
         private void OnEnable()
         {
             TryMigrateOfficialDemoPath();

@@ -3,8 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
-using HybridCLR.Editor;
-using HybridCLR.Editor.Settings;
+using HybridCLR;
+using HybridCLR.Settings;
 using RFramework;
 using UnityEditor;
 using UnityEditor.Build;
@@ -18,8 +18,11 @@ namespace UnityRFramework.Editor
     /// </summary>
     public static class HybridCLRPlayerBaseline
     {
-        private const string BaselineRoot =
-            "HybridCLRData/UnityRFramework/PlayerBaselines";
+        private static string BaselineRoot =>
+            Path.Combine(SettingsUtil.HybridCLRDataDir, "UnityRFramework", "PlayerBaselines");
+
+        private static string PackageVersion =>
+            UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(SettingsUtil).Assembly).version;
 
         /// <summary>
         /// 保存指定 Player Build 的 AOT 元数据基线。
@@ -28,25 +31,29 @@ namespace UnityRFramework.Editor
         public static void Capture(BuildReport report)
         {
             BuildTarget target = report.summary.platform;
-            string sourceRoot = SettingsUtil.GetAssembliesPostIl2CppStripDir(target);
-            string[] assemblyNames = HybridCLRSettings.Instance.patchAOTAssemblies?
-                .Where(item => !string.IsNullOrWhiteSpace(item))
-                .Distinct(StringComparer.Ordinal)
-                .ToArray() ?? Array.Empty<string>();
+            Capture(target, report.summary.outputPath, SettingsUtil.GetAssembliesPostIl2CppStripDir(target),
+                GetMarkerPath(target));
+        }
+
+        internal static void Capture(BuildTarget target, string playerPath, string sourceRoot, string markerPath)
+        {
+            // 同一个 Player 可用于多个发布配置，记录全部裁剪结果，发布时仅校验所选子集。
+            string[] assemblyNames = Directory.GetFiles(sourceRoot, "*.dll")
+                .Select(path => Path.GetFileNameWithoutExtension(path))
+                .OrderBy(name => name, StringComparer.Ordinal)
+                .ToArray();
             if (assemblyNames.Length == 0)
-            {
-                return;
-            }
+                throw new RFrameworkException($"HybridCLR AOT 目录为空：{sourceRoot}");
 
             HybridCLRPlayerBaselineData data = new HybridCLRPlayerBaselineData
             {
                 buildTarget = target.ToString(),
-                playerOutputPath = report.summary.outputPath,
+                hybridClrVersion = PackageVersion,
+                playerOutputPath = playerPath,
                 createdUtc = DateTime.UtcNow.ToString("O"),
                 assemblies = CreateAssemblyRecords(sourceRoot, assemblyNames)
             };
 
-            string markerPath = GetMarkerPath(target);
             Directory.CreateDirectory(Path.GetDirectoryName(markerPath));
             File.WriteAllText(markerPath, JsonUtility.ToJson(data, true));
             Debug.Log(
@@ -61,7 +68,13 @@ namespace UnityRFramework.Editor
         /// <param name="assemblyNames">准备发布的 AOT 程序集名称。</param>
         public static void Validate(BuildTarget target, string[] assemblyNames)
         {
-            string markerPath = GetMarkerPath(target);
+            Validate(target, assemblyNames, SettingsUtil.GetAssembliesPostIl2CppStripDir(target),
+                GetMarkerPath(target));
+        }
+
+        internal static void Validate(BuildTarget target, string[] assemblyNames, string sourceRoot, string markerPath)
+        {
+            HybridCLRArtifactBuilder.ValidateAssemblyNames(assemblyNames, "AOT");
             if (!File.Exists(markerPath))
             {
                 throw new RFrameworkException(
@@ -72,6 +85,7 @@ namespace UnityRFramework.Editor
             HybridCLRPlayerBaselineData data = JsonUtility.FromJson<
                 HybridCLRPlayerBaselineData>(File.ReadAllText(markerPath));
             if (data == null
+                || data.hybridClrVersion != PackageVersion
                 || !string.Equals(
                     data.buildTarget,
                     target.ToString(),
@@ -79,14 +93,13 @@ namespace UnityRFramework.Editor
                 || data.assemblies == null)
             {
                 throw new RFrameworkException(
-                    $"HybridCLR Player baseline is invalid: '{markerPath}'.");
+                    $"HybridCLR Player 基线无效或版本不符：'{markerPath}'。请使用当前版本重新构建 Player。");
             }
 
             Dictionary<string, HybridCLRPlayerBaselineAssembly> records =
                 data.assemblies.ToDictionary(
                     item => item.assemblyName,
                     StringComparer.Ordinal);
-            string sourceRoot = SettingsUtil.GetAssembliesPostIl2CppStripDir(target);
             foreach (string assemblyName in assemblyNames)
             {
                 if (!records.TryGetValue(
@@ -157,7 +170,7 @@ namespace UnityRFramework.Editor
 
         /// <summary>
         /// 判断当前裁剪后 AOT 文件是否仍与最近一次成功 Player 一致。
-        /// 供 Release 流程决定是否需要执行 Obfuz 最终 Player 重建。
+        /// 用于发布前核对所选程序集。
         /// </summary>
         public static bool IsCurrent(BuildTarget target, string[] assemblyNames)
         {
@@ -182,11 +195,21 @@ namespace UnityRFramework.Editor
         /// <inheritdoc />
         public int callbackOrder => int.MaxValue;
 
+        // Generate/All 内部的临时裁剪构建并非可发布的 Player。
+        internal static bool IsTemporaryStripBuild(string outputPath)
+        {
+            string tempRoot = Path.GetFullPath("Temp/HybridCLR/StrippedAOTDllsTempProj")
+                + Path.DirectorySeparatorChar;
+            return !string.IsNullOrEmpty(outputPath) && Path.GetFullPath(outputPath)
+                .StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase);
+        }
+
         /// <inheritdoc />
         public void OnPostprocessBuild(BuildReport report)
         {
             BuildResult result = report.summary.result;
-            if (HybridCLRSettings.Instance.enable
+            if (HybridCLRSettings.instance.enable
+                && !IsTemporaryStripBuild(report.summary.outputPath)
                 && result != BuildResult.Failed
                 && result != BuildResult.Cancelled)
             {
@@ -199,6 +222,7 @@ namespace UnityRFramework.Editor
     internal sealed class HybridCLRPlayerBaselineData
     {
         public string buildTarget;
+        public string hybridClrVersion;
         public string playerOutputPath;
         public string createdUtc;
         public HybridCLRPlayerBaselineAssembly[] assemblies;

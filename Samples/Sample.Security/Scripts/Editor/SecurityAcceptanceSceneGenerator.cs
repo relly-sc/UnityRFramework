@@ -6,6 +6,7 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
+using UnityRFramework.Editor;
 using UnityRFramework.Runtime;
 
 namespace UnityRFramework.Sample.Security.Editor
@@ -13,26 +14,25 @@ namespace UnityRFramework.Sample.Security.Editor
     /// <summary>生成 Protected 数值独立验收场景。</summary>
     public static class SecurityAcceptanceSceneGenerator
     {
-        private const string Root = "Assets/UnityRFramework/Samples/Sample.Security";
-        private const string ScenePath = Root + "/GameAssets/Scenes/SecurityAcceptance.unity";
-        private const string FrameworkPrefabPath = "Assets/UnityRFramework/Prefabs/UnityRFramework.prefab";
         [MenuItem("UnityRFramework/Samples/生成安全数值验收场景")]
         public static void Generate()
         {
-            EnsureFolder(Root + "/GameAssets/Scenes");
+            var assets = SampleSceneAssets.Resolve(nameof(SecurityAcceptanceSceneGenerator));
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+            string scenePath = assets.EnsureFolder("GameAssets/Scenes") + "/SecurityAcceptance.unity";
+
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             CreateCameraAndEventSystem();
-
-            GameObject framework = (GameObject)PrefabUtility.InstantiatePrefab(
-                AssetDatabase.LoadAssetAtPath<GameObject>(FrameworkPrefabPath));
+            GameObject framework = (GameObject)PrefabUtility.InstantiatePrefab(assets.FrameworkPrefab);
             framework.name = "UnityRFramework";
             Canvas canvas = framework.GetComponentInChildren<UIComponent>(true)
                 .transform.Find("Canvas").GetComponent<Canvas>();
             SecurityAcceptanceController controller = CreateInterface(canvas.transform);
             Selection.activeGameObject = controller.gameObject;
-            EditorSceneManager.SaveScene(scene, ScenePath);
+            if (!EditorSceneManager.SaveScene(scene, scenePath))
+                throw new System.IO.IOException("保存验收场景失败：" + scenePath);
             AssetDatabase.SaveAssets();
-            Debug.Log("安全数值验收场景已生成：" + ScenePath);
+            Debug.Log("安全数值验收场景已生成：" + scenePath);
         }
 
         private static SecurityAcceptanceController CreateInterface(Transform parent)
@@ -130,17 +130,6 @@ namespace UnityRFramework.Sample.Security.Editor
             rect.offsetMax = Vector2.zero;
         }
 
-        private static void EnsureFolder(string path)
-        {
-            string[] parts = path.Split('/');
-            string current = parts[0];
-            for (int i = 1; i < parts.Length; i++)
-            {
-                string next = current + "/" + parts[i];
-                if (!AssetDatabase.IsValidFolder(next)) AssetDatabase.CreateFolder(current, parts[i]);
-                current = next;
-            }
-        }
     }
 }
 

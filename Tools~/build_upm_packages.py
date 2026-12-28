@@ -17,6 +17,10 @@ EXCLUDED_CORE_ROOTS = {
     ".github",
     ".gitignore",
     ".gitmodules",
+    "AGENTS.md",
+    "AGENTS.md.meta",
+    "Docs~",
+    "Docs~.meta",
     "Samples",
     "Samples.meta",
     "Tools~",
@@ -113,7 +117,7 @@ def build_samples_package(output: Path, files: list[Path], samples_manifest: dic
     declared_paths: set[str] = set()
     for sample in samples:
         sample_path = sample.get("path", "")
-        if not sample_path.startswith("Samples~/"):
+        if sample_path != "Samples~/" + sample["displayName"]:
             raise ValueError(f"Sample 路径必须位于 Samples~/：{sample_path!r}")
         source_path = ROOT / "Samples" / sample_path.removeprefix("Samples~/")
         if not source_path.is_dir():
@@ -122,8 +126,21 @@ def build_samples_package(output: Path, files: list[Path], samples_manifest: dic
             raise ValueError(f"Sample 路径重复：{sample_path}")
         declared_paths.add(sample_path)
 
+    source_paths = {
+        "Samples~/" + path.parts[1] for path in files
+        if len(path.parts) >= 3 and path.parts[0] == "Samples"
+    }
+    if source_paths != declared_paths:
+        raise ValueError(
+            f"Samples 源码与导入清单不一致，未登记：{sorted(source_paths - declared_paths)}，"
+            f"缺少受 Git 跟踪的文件：{sorted(declared_paths - source_paths)}"
+        )
+
     for relative_path in files:
         if not relative_path.parts or relative_path.parts[0] != "Samples":
+            continue
+        # 开发工程的 NUnit 回归测试不随示例导入消费工程。
+        if len(relative_path.parts) >= 3 and relative_path.parts[2] in {"Tests", "Tests.meta"}:
             continue
         target_path = Path("Samples~", *relative_path.parts[1:])
         copy_file(relative_path, output, target_path)

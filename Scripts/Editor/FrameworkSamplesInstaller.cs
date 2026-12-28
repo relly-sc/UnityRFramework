@@ -75,13 +75,14 @@ namespace UnityRFramework.Editor
             foreach (var definition in plan)
                 if (!available.Any(s => s.displayName == definition.name))
                     throw new InvalidOperationException("Samples 包中未找到：" + definition.name);
+            var installed = PackageInfo.GetAllRegisteredPackages();
+            CheckMigration(catalog, available, plan, import, installed);
             if (import && !overwrite)
                 foreach (var definition in plan)
                 {
                     var sample = available.First(s => s.displayName == definition.name);
                     EnsureNoPreviousImports(sample.importPath);
                 }
-            var installed = PackageInfo.GetAllRegisteredPackages();
             var changes = new List<FrameworkPackageDependency>();
             var lines = new List<string>();
             foreach (var dependency in catalog.GetPackages(plan))
@@ -144,6 +145,50 @@ namespace UnityRFramework.Editor
                 }
             }
             return imports.ToDictionary(p => p.Key, p => p.Value.ToArray(), StringComparer.Ordinal);
+        }
+
+        private static void CheckMigration(FrameworkSampleCatalog catalog, Sample[] available,
+            FrameworkSampleDefinition[] plan, bool import, PackageInfo[] installed)
+        {
+            if (available.Length == 0) throw new InvalidOperationException("Samples 包中未找到可导入的示例。");
+            string root = Directory.GetParent(available[0].importPath).Parent.FullName;
+            var bridge = catalog.packages.FirstOrDefault(p => p.name == "com.code-philosophy.obfuz4hybridclr");
+            var current = bridge == null ? null : installed.FirstOrDefault(p => p.name == bridge.name);
+            CheckLegacyImports(root, plan.Select(s => s.name), import,
+                current != null && !bridge.Matches(current.version));
+        }
+
+        // UPM 会在导入新版脚本之前重新编译。不能让旧脚本阻断后续导入，也不能擅自删掉用户改动。
+        internal static void CheckLegacyImports(string root, IEnumerable<string> planned, bool import, bool oldBridge)
+        {
+            var names = new HashSet<string>(planned, StringComparer.Ordinal);
+            bool hybrid = names.Contains("Expansion.HybridCLR");
+            bool obfuz = names.Contains("Expansion.Obfuz");
+            bool utilities = import && names.Contains("Sample.Utilities");
+            if (!hybrid && !obfuz && !utilities) return;
+            if ((hybrid || obfuz) && oldBridge && !names.Contains("Expansion.Obfuz.HybridCLR"))
+                throw new InvalidOperationException("检测到旧版 Obfuz4HybridCLR。请通过 Expansion.Obfuz.HybridCLR 一起升级三个插件，或先移除不再使用的联合插件。");
+
+            var conflicts = new List<string>();
+            foreach (var item in GetImportedVersions(root))
+            {
+                bool legacyTool = utilities && (item.Key == "Sample.Camera" || item.Key == "Sample.Messenger"
+                    || item.Key == "Expansion.Platform.Windows");
+                bool oldExtension = (hybrid && (item.Key == "Expansion.HybridCLR" || item.Key == "Expansion.HybridCLR.Demo"))
+                    || (obfuz && item.Key == "Expansion.Obfuz")
+                    || ((hybrid || obfuz) && item.Key == "Expansion.Obfuz.HybridCLR");
+                if (!legacyTool && !oldExtension) continue;
+                foreach (string version in item.Value)
+                {
+                    if (!legacyTool && FrameworkSampleCatalog.IsVersionAtLeast(version, "2.0.0")) continue;
+                    string path = Path.Combine(root, version, item.Key);
+                    if (Directory.EnumerateFiles(path, "*.cs", SearchOption.AllDirectories).Any())
+                        conflicts.Add(path);
+                }
+            }
+            if (conflicts.Count > 0)
+                throw new InvalidOperationException("旧脚本会与新版重复或不兼容。请先备份并将以下旧目录移出 Assets，再安装新版并合并业务改动：\n"
+                    + string.Join("\n", conflicts));
         }
 
         internal static void EnsureNoPreviousImports(string importPath)
@@ -212,6 +257,8 @@ namespace UnityRFramework.Editor
                 var plan = catalog.Resolve(job.selected);
                 ValidatePlan(job.frameworkVersion, catalog.frameworkVersion, job.samplesVersion,
                     catalog.samplesVersion, job.plannedSamples, plan);
+                var available = GetSamples(catalog);
+                CheckMigration(catalog, available, plan, job.import, installed);
                 var changes = catalog.GetPackages(plan).Where(d =>
                     !Matches(d, installed.FirstOrDefault(p => p.name == d.name))).ToArray();
                 if (changes.Length > 0)
@@ -235,7 +282,6 @@ namespace UnityRFramework.Editor
                     Finish("UPM 依赖已就绪，但尚未导入代码：\n" + string.Join("\n", prerequisiteErrors), false);
                     return;
                 }
-                var available = GetSamples(catalog);
                 bool overwrite = job.overwrite;
                 AssetDatabase.DisallowAutoRefresh();
                 AssetDatabase.StartAssetEditing();

@@ -597,7 +597,7 @@ namespace UnityRFramework.Editor.Tests
         }
 
         /// <summary>
-        /// 输出目录模板占位符替换结果正确。
+        /// 默认文件名仅用产品名，输出目录和自定义文件名按模板替换占位符。
         /// </summary>
         [Test]
         public void OutputTemplate_Placeholders_Resolved()
@@ -612,12 +612,12 @@ namespace UnityRFramework.Editor.Tests
                 "IL2CPP",
                 new DateTime(2026, 8, 19, 14, 30, 0));
 
-            string directory = settings.ResolveDirectory(token);
-            string fileName = settings.ResolveFileName(token);
+            Assert.That(settings.ResolveDirectory(token), Is.EqualTo("Demo/Windows/IL2CPP/1.2.3-42"));
+            Assert.That(settings.ResolveFileName(token), Is.EqualTo("TestProduct"));
 
-            Assert.That(directory, Is.EqualTo("Demo/Windows/IL2CPP/1.2.3-42"));
+            settings.FileNameTemplate = "{ProductName}-{Platform}-{Version}-{BuildNumber}";
             Assert.That(
-                fileName,
+                settings.ResolveFileName(token),
                 Is.EqualTo("TestProduct-Windows-1.2.3-42"));
         }
 

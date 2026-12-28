@@ -6,7 +6,7 @@ YooAsset 的 Offline/Host 模式与代码混淆无关，按项目需要单独配
 ## 安装与准备
 
 1. 打开 `UnityRFramework → 安装扩展与示例`，选择本扩展，先安装依赖。
-2. 当前固定 Obfuz 版本为 `3.1.0`。按官方流程生成 `GeneratedEncryptionVirtualMachine` 与密钥，再导入扩展源码。
+2. 当前固定 Obfuz 版本为 `4.0.0`。首次使用按官方流程生成 `GeneratedEncryptionVirtualMachine` 与密钥，再导入扩展源码。旧项目先备份设置、虚拟机、密钥和符号映射，移出旧扩展再升级，勿直接覆盖原密钥。
 3. 静态密钥须位于 `Assets/Resources/Obfuz/defaultStaticSecretKey.bytes`，由扩展的运行时初始化器读取。
 4. 在 Obfuz Settings 配置混淆程序集和引用关系，启用构建混淆开关。反射、序列化和字符串入口按业务需要排除。
 5. 在框架 Profile 中启用 `obfuz` 并绑定配置资产，使用 `Player` 或 `Release` 构建；无需启用 `hybridclr`。
@@ -33,7 +33,7 @@ Profile 未启用 `obfuz` 时仍会临时关闭其构建回调，并在任务结
 
 ## HybridCLR 联合混淆
 
-需要热更新时额外导入 `Expansion.Obfuz.HybridCLR`，由其处理 Obfuz4HybridCLR 联合准备、AOT 基线、热更程序集混淆及最终 Player 重建。
+需要热更新时额外导入 `Expansion.Obfuz.HybridCLR`，由其在正式 Player 构建前执行联合生成，构建后按 AOT 基线混淆和部署热更程序集。不再为混淆单独重建 Player；YooAsset 内置资源需要的最终打包不受影响。
 Profile 仍启用 `hybridclr` 与 `obfuz`，不增加额外业务步骤。普通 Player 无需安装这部分依赖。
 
 旧版热更项目升级后需通过安装工具重新导入基础扩展和联合扩展，先备份原导入目录中的业务改动，避免新旧步骤重复编译。

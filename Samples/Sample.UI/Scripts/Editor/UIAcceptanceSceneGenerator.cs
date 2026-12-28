@@ -5,6 +5,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
+using UnityRFramework.Editor;
 using UnityRFramework.Runtime;
 
 namespace UnityRFramework.Sample.UI.Editor
@@ -14,36 +15,34 @@ namespace UnityRFramework.Sample.UI.Editor
     /// </summary>
     public static class UIAcceptanceSceneGenerator
     {
-        private const string Root = "Assets/UnityRFramework/Samples/Sample.UI";
-        private const string ResourcesRoot = Root + "/GameAssets/Resources/UIAcceptance";
-        private const string ScenePath = Root + "/GameAssets/Scenes/UIAcceptance.unity";
-        private const string FrameworkPrefabPath = "Assets/UnityRFramework/Prefabs/UnityRFramework.prefab";
 
         [MenuItem("UnityRFramework/Samples/生成 Sample.UI 验收场景")]
         public static void Generate()
         {
-            EnsureFolder(ResourcesRoot);
-            EnsureFolder(Root + "/GameAssets/Scenes");
+            var assets = SampleSceneAssets.Resolve(nameof(UIAcceptanceSceneGenerator));
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+            string scenePath = assets.EnsureFolder("GameAssets/Scenes") + "/UIAcceptance.unity";
+            string resourcesRoot = assets.EnsureFolder("GameAssets/Resources/UIAcceptance");
 
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             CreateMainCamera();
-            GameObject framework = (GameObject)PrefabUtility.InstantiatePrefab(
-                AssetDatabase.LoadAssetAtPath<GameObject>(FrameworkPrefabPath));
+            GameObject framework = (GameObject)PrefabUtility.InstantiatePrefab(assets.FrameworkPrefab);
             framework.name = "UnityRFramework";
 
             UIComponent uiComponent = framework.GetComponentInChildren<UIComponent>();
             Canvas canvas = uiComponent.transform.Find("Canvas").GetComponent<Canvas>();
 
-            CreateFormPrefab("PanelA", "普通面板 A", new Color(0.16f, 0.28f, 0.48f, 0.96f));
-            CreateFormPrefab("PanelB", "普通面板 B", new Color(0.18f, 0.44f, 0.30f, 0.96f));
-            CreateFormPrefab("FullScreen", "全屏弹窗", new Color(0.48f, 0.20f, 0.18f, 0.98f));
-            CreateCanvasFormPrefab();
+            CreateFormPrefab(resourcesRoot, "PanelA", "普通面板 A", new Color(0.16f, 0.28f, 0.48f, 0.96f));
+            CreateFormPrefab(resourcesRoot, "PanelB", "普通面板 B", new Color(0.18f, 0.44f, 0.30f, 0.96f));
+            CreateFormPrefab(resourcesRoot, "FullScreen", "全屏弹窗", new Color(0.48f, 0.20f, 0.18f, 0.98f));
+            CreateCanvasFormPrefab(resourcesRoot);
 
             UIAcceptanceController controller = CreateController(canvas.transform);
             Selection.activeGameObject = controller.gameObject;
-            EditorSceneManager.SaveScene(scene, ScenePath);
+            if (!EditorSceneManager.SaveScene(scene, scenePath))
+                throw new System.IO.IOException("保存验收场景失败：" + scenePath);
             AssetDatabase.SaveAssets();
-            Debug.Log("Sample.UI 验收场景已生成：" + ScenePath);
+            Debug.Log("Sample.UI 验收场景已生成：" + scenePath);
         }
 
         private static void CreateMainCamera()
@@ -83,7 +82,7 @@ namespace UnityRFramework.Sample.UI.Editor
             return controller;
         }
 
-        private static void CreateFormPrefab(string name, string title, Color color)
+        private static void CreateFormPrefab(string resourcesRoot, string name, string title, Color color)
         {
             GameObject root = new GameObject(name, typeof(RectTransform), typeof(Image));
             RectTransform rect = root.GetComponent<RectTransform>();
@@ -98,11 +97,11 @@ namespace UnityRFramework.Sample.UI.Editor
             serialized.FindProperty("titleText").objectReferenceValue = titleText;
             serialized.FindProperty("lifecycleText").objectReferenceValue = lifecycleText;
             serialized.ApplyModifiedPropertiesWithoutUndo();
-            PrefabUtility.SaveAsPrefabAsset(root, ResourcesRoot + "/" + name + ".prefab");
+            PrefabUtility.SaveAsPrefabAsset(root, resourcesRoot + "/" + name + ".prefab");
             Object.DestroyImmediate(root);
         }
 
-        private static void CreateCanvasFormPrefab()
+        private static void CreateCanvasFormPrefab(string resourcesRoot)
         {
             GameObject root = new GameObject("IndependentCanvas", typeof(RectTransform), typeof(Canvas),
                 typeof(CanvasScaler), typeof(GraphicRaycaster));
@@ -131,7 +130,7 @@ namespace UnityRFramework.Sample.UI.Editor
             serialized.FindProperty("titleText").objectReferenceValue = titleText;
             serialized.FindProperty("lifecycleText").objectReferenceValue = lifecycleText;
             serialized.ApplyModifiedPropertiesWithoutUndo();
-            PrefabUtility.SaveAsPrefabAsset(root, ResourcesRoot + "/IndependentCanvas.prefab");
+            PrefabUtility.SaveAsPrefabAsset(root, resourcesRoot + "/IndependentCanvas.prefab");
             Object.DestroyImmediate(root);
         }
 
@@ -177,20 +176,6 @@ namespace UnityRFramework.Sample.UI.Editor
             rect.offsetMax = Vector2.zero;
         }
 
-        private static void EnsureFolder(string path)
-        {
-            string[] parts = path.Split('/');
-            string current = parts[0];
-            for (int i = 1; i < parts.Length; i++)
-            {
-                string next = current + "/" + parts[i];
-                if (!AssetDatabase.IsValidFolder(next))
-                {
-                    AssetDatabase.CreateFolder(current, parts[i]);
-                }
-                current = next;
-            }
-        }
     }
 }
 

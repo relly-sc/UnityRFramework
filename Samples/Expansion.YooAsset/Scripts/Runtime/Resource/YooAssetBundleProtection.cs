@@ -92,11 +92,14 @@ namespace UnityRFramework.Expansion
             }
         }
 
+#if UNITY_EDITOR
+        // 仅编辑器关闭域重载时会沿用上次运行的静态状态。Player 此时尚未初始化 Obfuz。
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetOnSubsystemRegistration()
         {
             Reset();
         }
+#endif
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void ConfigureDefaultKeyFile()

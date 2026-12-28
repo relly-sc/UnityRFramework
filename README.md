@@ -39,6 +39,9 @@ Scripts/Runtime/                ← Unity 运行时（Component + Helper 默认�
 Scripts/Editor/                 ← 编辑器工具（Inspector、菜单项）
 Samples/Sample.Demo/              ← 官方示例（仅用内置 Helper，串通全部模块）
 Samples/Sample.Download/          ← DownloadModule 独立轻量验收示例
+Samples/Sample.Storage/           ← 存档与备份验收示例
+Samples/Sample.Security/          ← 基础数值保护验收示例
+Samples/Sample.Utilities/         ← 场景、UI、显示与输入、消息、平台和只读字段工具
 Samples/Sample.UI/                ← 核心 UI Module 验收示例
 Samples/Expansion.UI/             ← UGUI 通用组件与编辑器工具
 Samples/Expansion.UI.Demo/        ← UI 扩展功能 Demo 与验收场景
@@ -56,9 +59,8 @@ Samples/Expansion.Obfuz/          ← Obfuz 可选代码混淆构建扩展
 Samples/Expansion.Obfuz.HybridCLR/ ← 可选 HybridCLR 联合混淆构建
 ```
 
-`main` 开发分支使用 `Samples/` 便于直接编译和维护；GitHub Actions 发布 UPM
-分支时会转换为标准 `Samples~/`，安装用户通过 Package Manager 的
-**Import Sample** 按需导入。
+开发工程直接编译 `Samples/`。发布时 GitHub Actions 将示例放入独立 Samples 包的
+`Samples~/` 目录，核心 `upm` 分支只提供框架及其安装工具。
 
 命名空间按代码层固定：Library 使用 `RFramework`，Runtime 使用
 `UnityRFramework.Runtime`，Editor 使用 `UnityRFramework.Editor`，Samples 下
@@ -103,7 +105,7 @@ Sample 手写脚本同样遵循框架注释规范：全部注释使用中文，�
 **Samples（可选）**：安装核心包后，打开 `UnityRFramework → 安装扩展与示例`，在窗口中
 点击“安装 Samples”。工具从官方 Samples 仓库的 `{Samples 版本}` Tag 安装核心清单推荐的
 独立包，不跟随最新 `main`。核心与 Samples 独立管理版本，核心更新不代表必须重新导入示例。
-例如 Samples `1.12.3` 使用 `https://github.com/relly-sc/UnityRFramework-Samples.git#1.12.3`。
+Samples `2.0.0` 的最低核心版本是 `2.0.0`，发布后对应安装地址为 `https://github.com/relly-sc/UnityRFramework-Samples.git#2.0.0`。
 安装完成后在同一窗口选择需要的功能，点击“安装并导入”。
 工具会先安装固定版本的 UPM 插件，再按依赖顺序导入所需扩展和 Demo；不会默认安装全部插件。
 首次安装需能访问 GitHub，并在本机安装可供 Unity 使用的 Git。仅用核心时不需要 Samples。
@@ -127,6 +129,15 @@ Obfuz 先生成加密虚拟机与密钥，HybridCLR 通过 Installer 初始化�
 安装器会阻止缺少 R3 本体或 Obfuz 生成类型时导入会报错的代码。
 直接使用 Package Manager 原生的 Samples → Import 不经过框架依赖检查，需自行准备依赖。
 
+**从 1.x 升级到 2.0**
+
+1. 备份已导入目录、业务修改和插件配置。使用热更时，先记录旧的 AOT 补充元数据程序集清单（Patch AOT Assemblies，旧字段 `patchAOTAssemblies`）。不要先让新版插件重写旧配置。
+2. 将有冲突的旧工具或热更、混淆扩展及其 Demo 连同对应 `.meta` 移到项目外备份。标准目录中的冲突由安装器提示；自行移动过的脚本需手动核对。不要在脚本缺失期间保存场景和预制体。
+3. 升级核心及 Samples。依赖原核心独立工具的项目同步导入 `Sample.Utilities`。旧代码已导致框架菜单不可用时，可从包管理器导入该工具集。自定义程序集不能引用默认程序集，须将所需脚本及 `.meta` 放到业务可引用的程序集目录，绘制器保留在编辑器目录。
+4. 仅热更项目安装 HybridCLR `10.0.0`；普通混淆用 Obfuz `4.0.0`；联合项目选择 `Expansion.Obfuz.HybridCLR` 一起升级三个插件。按需重新导入扩展，合并业务修改。通过 `HybridCLR/Installer...` 安装新版原生环境，在构建工具的 HybridCLR 步骤配置中恢复 AOT 补充元数据程序集（Patch AOT Assemblies，`HybridClrBuildConfiguration.PatchAotAssemblies`）。每个目标平台重新构建主包和对应资源，不能直接向旧主包推送新热更产物。
+
+**可选示例与扩展**
+
 - `Sample.Demo`：官方可运行示例，**仅依赖内置 Helper、零第三方**。导入后先执行
   `UnityRFramework/Samples/Demo/导出配置与多语言`，该菜单会将配置、
   本地化、音频和公告同步到宿主工程的 `Assets/StreamingAssets`，完成后再打开
@@ -134,6 +145,8 @@ Obfuz 先生成加密虚拟机与密钥，HybridCLR 通过 Installer 初始化�
 - `Sample.Download`：内置 `DownloadModule` 的独立轻量验收场景，不依赖其他 Sample；
   覆盖进度、取消、断点续传、大小与 SHA-256 校验、ZIP 解压和软重启。导入后打开
   `GameAssets/Scenes/DownloadAcceptance.unity`，完整步骤见 Sample 自带 README。
+- `Sample.Utilities` 按场景、UI、显示与输入、消息、平台、只读属性分组提供 12 个运行时脚本及配套绘制器。替代原相机、消息和 Windows 启动三个独立目录，不依赖第三方插件。
+- `Sample.Security` 提供普通与受保护数值的对照场景。导入后执行 `UnityRFramework/Samples/生成安全数值验收场景`。
 - `Expansion.YooAsset`：YooAsset 资源辅助器桥接实现，安装工具固定使用 YooAsset 3.0.5。
 - `Expansion.UniTask`：UniTask Web 请求辅助器桥接实现，安装工具固定使用 UniTask 2.5.11。
 - `Expansion.R3`：R3 事件桥接和 UI/Entity 订阅生命周期管理，需先安装 R3 本体与 R3.Unity；不替换核心 Event/Timer，也不强制 MVVM。安装与用法见 [扩展说明](Samples/Expansion.R3/README.md)。
@@ -155,7 +168,7 @@ Obfuz 先生成加密虚拟机与密钥，HybridCLR 通过 Installer 初始化�
 - `Expansion.SharpCompress`：可选多格式解压扩展，随 Sample 提供 SharpCompress 0.50.1
   Runtime DLL、必要依赖与许可证。支持 ZIP、RAR、7z、TAR、GZip 和 BZip2；完整用法与安全边界
   见该 Sample 的 README。
-- `Expansion.HybridCLR`：可选 HybridCLR 代码热更新加载扩展。需手动安装并通过
+- `Expansion.HybridCLR`：仅适配 HybridCLR 10.0.0。安装器处理插件依赖，仍需通过
   `HybridCLR/Installer...` 初始化 HybridCLR；核心包和普通 Demo 不依赖它。
 - `Expansion.HybridCLR.Demo`：在 `Expansion.YooAsset.Demo` 的 YooAsset 资源热更闭环上叠加代码
   热更新。必须同时导入 `Sample.Demo`、`Expansion.YooAsset.Demo`、`Expansion.YooAsset`、
@@ -265,7 +278,7 @@ Player 后才会按 Profile 设置递增 Build Number。
 
 ## 快速开始
 
-将 `Assets/UnityRFramework/Prefabs/UnityRFramework.prefab` 拖入启动场景。预制体包含所有模块 Component，Inspector 中可切换 Helper 实现。访问模块统一走 `GameEntry`：
+将入口预制体拖入启动场景。UPM 安装时位于 `Packages/com.relly-sc.unityrframework/Prefabs/UnityRFramework.prefab`，开发工程中位于 `Assets/UnityRFramework/Prefabs/UnityRFramework.prefab`。预制体包含所有模块 Component，Inspector 中可切换 Helper 实现。访问模块统一走 `GameEntry`：
 
 ```csharp
 GameEntry.Pool.CreateGameObjectPool("Bullet", bulletPrefab, parent: bulletRoot);
@@ -728,6 +741,10 @@ GameEntry.Setting.Save();
 PlayerPrefs 不加密，不要存密码、令牌或大量业务数据；这些也不应代替 Storage 存档。
 
 ### Storage 与基础安全
+
+自动存档通过 `GameEntry.Storage.SaveAutoAsync(data)` 写入。手动保存会拒绝 `auto`、`Auto` 等所有大小写变体。
+同名槽位的大小写变体共用读写锁。不同平台对文件名大小写的处理不同，建议读写始终使用相同拼写。
+开启备份后，替换主档失败时会保留上一份备份。若轮换中途中断，读取备份时也会检查 `.save.bak.previous`。
 
 `StorageComponent` 默认使用 JSON 存档，提供多槽位、原子写入、上一版本备份、损坏后备份读取、
 GZip 压缩和可选的加密认证。未传入 `StorageOptions` 时使用 Inspector 中的默认设置：

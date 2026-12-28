@@ -7,6 +7,7 @@ using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using UnityRFramework.Expansion;
+using UnityRFramework.Editor;
 using UnityRFramework.Runtime;
 
 namespace UnityRFramework.Expansion.UI.Demo.Editor
@@ -16,26 +17,17 @@ namespace UnityRFramework.Expansion.UI.Demo.Editor
     /// </summary>
     internal static class UIInteractionAcceptanceSceneGenerator
     {
-        private const string Root = "Assets/UnityRFramework/Samples/Expansion.UI.Demo";
-        private const string ScenePath = Root + "/GameAssets/Scenes/UIInteractionAcceptance.unity";
-        private const string FrameworkPrefabPath =
-            "Assets/UnityRFramework/Prefabs/UnityRFramework.prefab";
 
         [MenuItem("UnityRFramework/Expansion/UI Demo/生成验收场景")]
         private static void Generate()
         {
-            EditorSceneManager.SaveOpenScenes();
-            EnsureFolder(Root + "/GameAssets/Scenes");
+            var assets = SampleSceneAssets.Resolve(nameof(UIInteractionAcceptanceSceneGenerator));
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+            string scenePath = assets.EnsureFolder("GameAssets/Scenes") + "/UIInteractionAcceptance.unity";
 
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             CreateMainCamera();
-            GameObject frameworkPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(FrameworkPrefabPath);
-            if (frameworkPrefab == null)
-            {
-                throw new System.InvalidOperationException("未找到框架 Prefab：" + FrameworkPrefabPath);
-            }
-
-            GameObject framework = (GameObject)PrefabUtility.InstantiatePrefab(frameworkPrefab);
+            GameObject framework = (GameObject)PrefabUtility.InstantiatePrefab(assets.FrameworkPrefab);
             framework.name = "UnityRFramework";
             Canvas canvas = framework.GetComponentInChildren<UIComponent>().GetComponentInChildren<Canvas>();
             EnsureEventSystem();
@@ -104,9 +96,10 @@ namespace UnityRFramework.Expansion.UI.Demo.Editor
             SetObject(controller, "removeSystemRedPointButton", removeSystem);
 
             Selection.activeGameObject = root;
-            EditorSceneManager.SaveScene(scene, ScenePath);
+            if (!EditorSceneManager.SaveScene(scene, scenePath))
+                throw new System.IO.IOException("保存验收场景失败：" + scenePath);
             AssetDatabase.SaveAssets();
-            Debug.Log("Expansion UI 交互与列表验收场景已生成：" + ScenePath);
+            Debug.Log("Expansion UI 交互与列表验收场景已生成：" + scenePath);
         }
 
         private static void CreateMainCamera()
@@ -373,20 +366,6 @@ namespace UnityRFramework.Expansion.UI.Demo.Editor
             }
         }
 
-        private static void EnsureFolder(string path)
-        {
-            string[] parts = path.Split('/');
-            string current = parts[0];
-            for (int i = 1; i < parts.Length; i++)
-            {
-                string next = current + "/" + parts[i];
-                if (!AssetDatabase.IsValidFolder(next))
-                {
-                    AssetDatabase.CreateFolder(current, parts[i]);
-                }
-                current = next;
-            }
-        }
 
     }
 }

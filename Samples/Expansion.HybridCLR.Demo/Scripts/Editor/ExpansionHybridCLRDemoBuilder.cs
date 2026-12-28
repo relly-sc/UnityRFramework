@@ -69,9 +69,7 @@ namespace UnityRFramework.Editor
 
             EnsureFolder(HotUpdateRoot);
             CreateProbePrefab();
-            HybridCLRArtifactBuilder.ConfigureProject(
-                HotUpdateAsmdefPath,
-                RequiredAotAssemblies);
+            HybridCLRArtifactBuilder.ConfigureProject(HotUpdateAsmdefPath);
             HybridCLRArtifactBuilder.GenerateCurrentTarget();
             string targetName = EditorUserBuildSettings.activeBuildTarget.ToString();
 

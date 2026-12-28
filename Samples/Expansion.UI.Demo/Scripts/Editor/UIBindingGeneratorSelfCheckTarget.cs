@@ -201,8 +201,8 @@ namespace UnityRFramework.Expansion
                         UIBindingCodeGenerator.Validate(
                             typeof(UIBindingGeneratorSelfCheckTarget),
                             root.transform,
-                            "Assets/UnityRFramework/Samples/Sample.Download/Scripts/Runtime/"
-                            + "DownloadAcceptanceController.cs",
+                            // 核心 GameEntry 所在程序集不依赖 TMP，自检也无需另外导入下载示例。
+                            AssetDatabase.GUIDToAssetPath("6810eab170edf6c459e8b1a2ca42d8e8"),
                             string.Empty,
                             new[]
                             {
