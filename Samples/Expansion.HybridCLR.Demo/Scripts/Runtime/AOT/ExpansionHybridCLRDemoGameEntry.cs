@@ -16,9 +16,8 @@ namespace UnityRFramework.Expansion
         private static readonly string[] StartupTags = { "preload", "hotupdate" };
 
         [SerializeField]
-        [Tooltip("当前平台的 HybridCLR 热更新清单资源位置。")]
-        private string manifestLocation =
-            "HotUpdate/StandaloneWindows64/Manifest";
+        [Tooltip("HybridCLR 清单地址。加载时按当前构建目标替换 HotUpdate/ 后的平台段，留空使用默认地址。")]
+        private string manifestLocation = string.Empty;
 
         private readonly HybridCLRAssemblyLoader loader =
             new HybridCLRAssemblyLoader();
@@ -36,7 +35,7 @@ namespace UnityRFramework.Expansion
         /// </summary>
         protected override async Task OnResourcesReadyAsync(CancellationToken ct)
         {
-            string runtimeManifestLocation = ResolveManifestLocation();
+            string runtimeManifestLocation = ResolveManifestLocation(manifestLocation);
             HybridCLRHotUpdateContext context = new HybridCLRHotUpdateContext(
                 GameEntry.Resource,
                 ContinueToDemoAsync);
@@ -47,30 +46,32 @@ namespace UnityRFramework.Expansion
                 ct);
         }
 
-        private string ResolveManifestLocation()
+        private static string ResolveManifestLocation(string location)
         {
             string runtimeTarget = GetRuntimeTargetName();
             const string marker = "HotUpdate/";
-            int targetStart = manifestLocation.IndexOf(marker, StringComparison.Ordinal);
-            if (targetStart < 0)
+            int markerIndex = location?.IndexOf(marker, StringComparison.Ordinal) ?? -1;
+            if (markerIndex >= 0)
             {
-                return $"HotUpdate/{runtimeTarget}/Manifest";
+                int targetStart = markerIndex + marker.Length;
+                int targetEnd = location.IndexOf('/', targetStart);
+                if (targetEnd >= 0 && targetEnd < location.Length - 1)
+                {
+                    return location.Substring(0, targetStart)
+                        + runtimeTarget
+                        + location.Substring(targetEnd);
+                }
             }
 
-            targetStart += marker.Length;
-            int targetEnd = manifestLocation.IndexOf('/', targetStart);
-            if (targetEnd < 0)
-            {
-                return $"HotUpdate/{runtimeTarget}/Manifest";
-            }
-
-            return manifestLocation.Substring(0, targetStart)
-                + runtimeTarget
-                + manifestLocation.Substring(targetEnd);
+            return $"HotUpdate/{runtimeTarget}/Manifest";
         }
 
         private static string GetRuntimeTargetName()
         {
+#if UNITY_EDITOR
+            // 与 HybridCLRAssemblyLoader 校验清单时一致，不能用编辑器宿主平台推断构建目标。
+            return UnityEditor.EditorUserBuildSettings.activeBuildTarget.ToString();
+#else
             switch (Application.platform)
             {
                 case RuntimePlatform.Android:
@@ -80,17 +81,17 @@ namespace UnityRFramework.Expansion
                 case RuntimePlatform.WebGLPlayer:
                     return "WebGL";
                 case RuntimePlatform.WindowsPlayer:
-                    return "StandaloneWindows64";
+                    return Environment.Is64BitProcess ? "StandaloneWindows64" : "StandaloneWindows";
                 case RuntimePlatform.LinuxPlayer:
                     return "StandaloneLinux64";
                 case RuntimePlatform.OSXPlayer:
                     return "StandaloneOSX";
                 default:
-                    return manifestFallbackTarget;
+                    throw new RFrameworkException(
+                        $"Unsupported HybridCLR runtime platform '{Application.platform}'.");
             }
+#endif
         }
-
-        private const string manifestFallbackTarget = "StandaloneWindows64";
 
         /// <summary>
         /// 由热更新入口确认后继续进入现有 AOT Demo。

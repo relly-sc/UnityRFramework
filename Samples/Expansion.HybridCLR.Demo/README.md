@@ -21,7 +21,7 @@
 
 升级到 2.0.0 时先备份并移出旧版扩展和 Demo，重新安装匹配的原生环境，再按首次构建流程重建主包及资源。不能沿用旧版 Player 或 AOT 基线。Demo 菜单使用自身的必需 AOT 程序集列表（Required AOT Assemblies，译名，`RequiredAotAssemblies`）；框架构建工具则读取步骤配置资产的 AOT 补充元数据程序集（Patch AOT Assemblies，`PatchAotAssemblies`）。
 
-## 首次构建
+## 首次构建（Host 联机模式）
 
 1. 切换到目标平台。
 2. 执行
@@ -41,7 +41,7 @@
 6. 按 `Expansion.YooAsset.Demo` README 配置 Host URL 和本地 HTTP 服务，但使用本 Sample 的
    `ExpansionHybridCLRDemoServer` 服务目录。
 
-构建 Player 前，必须在
+采用 Host 联机模式时，构建 Player 前，必须在
 `Expansion.HybridCLR.Demo/Generated/Prefabs/UnityRFramework.prefab` 的
 Resource 组件上把模式设为 `Host`，并填写直接指向服务器包目录的
 `defaultHostServer`。Builder 首次生成时仍使用 EditorSimulate；后续重建会保留该 Prefab
@@ -63,7 +63,48 @@ Settings 第一项。HybridCLR Demo 仍复用 Expansion.YooAsset.Demo 的业务�
 网速和进度；资源就绪后加载 AOT 元数据与热更新 DLL，显示代码版本，再由热更新按钮进入
 现有 Demo。
 
-## 后续代码更新
+## 编辑器离线验证：YooAsset + HybridCLR + Obfuz
+
+这条流程通过 `Assets/StreamingAssets` 验证两版内置资源和热更 DLL，不需要服务器。
+使用独立工程副本和独立构建输出，先按上面的重建菜单生成启动场景及收集规则。
+另外导入 `Expansion.Obfuz` 与 `Expansion.Obfuz.HybridCLR`，按联合扩展 README 初始化插件、虚拟机和密钥。
+不要将下列编辑器专用配置、映射或基线用于正式发布。
+
+1. 在启动场景中检查资源组件（Resource Component，`ResourceComponent`）的设置（Settings）。
+   运行模式（Play Mode，`playMode`）选择离线（Offline，`ResourcePlayMode.Offline`），
+   包名（Package Name，`packageName`）填写 `ExpansionHybridCLRDemoPackage`。
+   在 YooAsset 对应包和构建管线上，将首包资源拷贝选项（Bundled Copy Option，`BundledCopyOption`）
+   设为清空后全部拷贝（Clear And Copy All，`EBundledCopyOption.ClearAndCopyAll`），该操作会替换此包的内置资源。
+2. 仅在验证副本中配置 Obfuz 4.0.0（下列分组和字段英文为译名）：
+   兼容性设置（Compatibility Settings，`compatibilitySettings`）中的目标运行时（Target Runtime，`targetRuntime`）
+   选 Mono（`RuntimeType.Mono`）；程序集设置（Assembly Settings，`assemblySettings`）中关闭
+   混淆 Obfuz 运行库（Obfuscate Obfuz Runtime，`obfuscateObfuzRuntime = false`）。
+   需混淆的程序集（Assemblies To Obfuscate，`assembliesToObfuscate`）仍包含 `UnityRFramework.HotUpdate`。
+   这不会把 Android 主包改成 Mono。直接复用正式混淆产物可能因编辑器加载的是原始运行库而出现
+   `TypeLoadException`，或因 Mono 访问检查而出现 `MethodAccessException`。
+3. 用框架构建工具启用 HybridCLR、Obfuz 和 YooAsset 步骤，选用上面的启动场景和资源包。
+   HybridCLR 步骤的输出资源根目录（Output Asset Root，`OutputAssetRoot`）指向本 Demo 的 `GameAssets/HotUpdate`，
+   入口类型全名（Entry Type Name（必填），`EntryTypeName`）为 `UnityRFramework.Sample.HotUpdateEntry`。
+   给热更入口加一个可观察的首版标记，执行完整发布（Release，`BuildRecipe.Release`）建立本组基线。
+   检查 `Assets/StreamingAssets/yoo/ExpansionHybridCLRDemoPackage/` 中的版本文件、内置目录、清单和 Bundle。
+4. 要验证真正的包内 DLL，构建完成后在副本的 `UnityRFramework.HotUpdate.asmdef` 中临时将编辑器
+   （Editor）加入排除平台（Exclude Platforms，译名，`excludePlatforms`）。重新打开副本，
+   确认运行前未加载同名程序集，再运行 `ExpansionHybridCLRDemoBoot`。检查首版标记、版本和“进入 Demo”后的大厅。
+   若源码程序集已加载，`HybridCLRAssemblyLoader` 会优先复用它，仅看到版本文字无法证明 DLL 被执行。
+5. 退出播放，恢复程序集定义后再构建。修改热更代码标记，递增代码版本（Code Version，`CodeVersion`）
+   和资源包版本（Package Version，`PackageVersion`），只执行热更新（Hot Update，`BuildRecipe.HotUpdate`）。
+   不重建 Player，不重新生成 AOT 基线。确认内置版本已替换，再重复第 4 步，验证新标记和大厅。
+   测试后恢复程序集定义；编辑器专用设置不要带回正式工程。
+
+启动入口的清单地址（Manifest Location，`manifestLocation`）留空时使用 `HotUpdate/<平台>/Manifest`。
+编辑器按当前构建目标（Active Build Target，译名，`EditorUserBuildSettings.activeBuildTarget`）解析，
+Player 按实际运行平台解析。旧场景即使写着 `HotUpdate/StandaloneWindows64/Manifest`，
+切换到 Android 后也会读取 `HotUpdate/Android/Manifest`。自定义前缀和平台段后的文件路径保持不变。
+这只决定加载地址，不会生成缺失的对应平台产物。
+
+编辑器不会执行 IL2CPP 的 AOT 补充元数据注册。上述验证不代表 APK 真机、正式混淆或远程差量下载通过。
+
+## 后续代码更新（Host 联机模式）
 
 1. 修改 `UnityRFramework.HotUpdate` 中的代码或 UI 行为。
 2. 直接执行“构建 Host Package”；工具会重编热更新 DLL、生成新代码版本并发布，
@@ -92,8 +133,8 @@ Settings 第一项。HybridCLR Demo 仍复用 Expansion.YooAsset.Demo 的业务�
       `http://192.168.3.155/ExpansionHybridCLRDemoServer`。
 - [ ] 服务器已完整部署 `Bundles/ExpansionHybridCLRDemoServer` 内容；发布时最后替换
       `ExpansionHybridCLRDemoPackage.version`，避免客户端先看到尚未上传完成的新版本。
-- [ ] 启动场景中 `manifestLocation` 指向当前平台，例如
-      `HotUpdate/StandaloneWindows64/Manifest`。
+- [ ] 启动入口的清单地址（Manifest Location，`manifestLocation`）解析后与包内实际地址一致，例如
+      `HotUpdate/StandaloneWindows64/Manifest`，无需手动切换平台段。
 - [ ] Player 使用 Host 模式和 IL2CPP 构建。
 
 ### B. v1 首次启动与下载

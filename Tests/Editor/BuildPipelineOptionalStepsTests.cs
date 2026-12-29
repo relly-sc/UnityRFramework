@@ -283,6 +283,24 @@ namespace UnityRFramework.Editor.Tests
             }
         }
 
+        [TestCase("HotUpdate/StandaloneWindows64/Manifest", "HotUpdate/{0}/Manifest")]
+        [TestCase("Demo/HotUpdate/Android/Custom/Manifest.bytes", "Demo/HotUpdate/{0}/Custom/Manifest.bytes")]
+        [TestCase(null, "HotUpdate/{0}/Manifest")]
+        [TestCase("", "HotUpdate/{0}/Manifest")]
+        [TestCase("HotUpdate/Android", "HotUpdate/{0}/Manifest")]
+        [TestCase("HotUpdate/iOS/", "HotUpdate/{0}/Manifest")]
+        public void HybridClrDemo_ResolvesManifestForActiveBuildTarget(string location, string expected)
+        {
+            // Demo 由项目默认程序集编译，测试程序集不能直接引用它。
+            Type entry = TypeCache.GetTypesDerivedFrom<MonoBehaviour>().Single(type =>
+                type.FullName == "UnityRFramework.Expansion.ExpansionHybridCLRDemoGameEntry");
+            MethodInfo resolve = entry.GetMethod(
+                "ResolveManifestLocation", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.That(resolve, Is.Not.Null);
+            Assert.That(resolve.Invoke(null, new object[] { location }),
+                Is.EqualTo(string.Format(expected, EditorUserBuildSettings.activeBuildTarget)));
+        }
+
         [Test]
         public void HybridClrPlayerPreparation_IsAutomaticAndHiddenFromProfileSteps()
         {
