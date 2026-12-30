@@ -44,6 +44,18 @@ namespace UnityRFramework.Editor.Tests
             }
         }
 
+        [Test]
+        public void DirectDownloadFailurePreservesExistingFile()
+        {
+            RFrameworkModuleHost.StopAll();
+            var web = RFrameworkModuleHost.Get<IWebRequestModule>();
+            string target = Path.Combine(testDirectory, "existing.bin");
+            File.WriteAllText(target, "original");
+            Assert.Catch(() => web.DownloadFileAsync("https://example.invalid/", target).GetAwaiter().GetResult());
+            Assert.AreEqual("original", File.ReadAllText(target));
+            Assert.AreEqual(1, Directory.GetFiles(testDirectory).Length);
+        }
+
         /// <summary>验证已有 .part 文件会通过 Range 请求继续写入并原子提交。</summary>
         [Test]
         public void DownloadAsyncResumesExistingPartialFile()

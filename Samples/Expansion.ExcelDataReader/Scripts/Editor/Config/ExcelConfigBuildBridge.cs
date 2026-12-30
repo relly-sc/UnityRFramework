@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using UnityRFramework.Editor;
 
 namespace UnityRFramework.Expansion
@@ -13,14 +12,13 @@ namespace UnityRFramework.Expansion
 
         public static int Export(ConfigPipelineOptions source)
         {
-            ExcelConfigExportReport report = ExcelConfigExportService.Export(
-                CreateOptions(source));
-            return report.WrittenFileCount;
+            var options = CreateOptions(source);
+            ExcelConfigExportService.BuildSchemas(new[] { options.SourceDirectory }, options, out var schemas);
+            return ConfigPipelineService.ExportConfigTables(source, schemas).WrittenFileCount;
         }
 
         private static ExcelConfigExportOptions CreateOptions(ConfigPipelineOptions source)
         {
-            var exporters = new List<string> { ExcelConfigExporterIds.Binary };
             return new ExcelConfigExportOptions
             {
                 SourceDirectory = source.ConfigSourceDirectory,
@@ -28,10 +26,6 @@ namespace UnityRFramework.Expansion
                 GenerateCode = true,
                 GeneratedCodeDirectory = source.GeneratedCodeDirectory,
                 GeneratedNamespace = source.GeneratedNamespace,
-                SelectedExporterIds = exporters,
-                ConfigReleaseFormat = source.ConfigReleaseFormat,
-                ConfigBinaryProtection = source.ConfigBinaryProtection,
-                ConfigProtectionSourceRoot = source.ConfigProtectionSourceRoot
             };
         }
     }

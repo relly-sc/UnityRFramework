@@ -135,6 +135,14 @@ toastQueue.Show("网络不可用", 3f);
 消息串行显示；禁用或销毁控制组件时会取消当前计时并清空队列。本组件只管理文本和显隐，
 不内置动画或固定美术样式。
 
+## 指针跟随提示
+
+在能接收 UGUI 射线的目标上添加 `PointerTooltip`。另建初始隐藏的提示面板，作为 Canvas 直接子物体，建议使用左上角轴心。场景需有 EventSystem，多个目标可以复用同一提示面板。
+
+- 提示面板（Panel，`panel`）引用独立的 RectTransform，不能是目标本身或其父物体。提示文本控件（Label，`label`）引用面板内的 UGUI Text。
+- 提示内容（Message，`message`）也能通过 `SetMessage` 更新；显示延迟（Delay，`delay`，秒）不随游戏暂停而停止；跟随偏移（Offset，`offset`）按面板父级局部坐标计算。
+- 提示显示时不阻挡指针，边缘以父矩形为界。移出或禁用目标会隐藏提示。
+
 ## 固定高度虚拟列表
 
 `VirtualizedVerticalList` 挂在纵向 `ScrollRect` 节点上，并指定 `Viewport`、`Content` 和一个

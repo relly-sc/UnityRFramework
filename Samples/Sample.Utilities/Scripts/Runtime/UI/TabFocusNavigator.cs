@@ -2,6 +2,9 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+using UnityEngine.InputSystem;
+#endif
 
 namespace UnityRFramework.Runtime
 {
@@ -46,24 +49,23 @@ namespace UnityRFramework.Runtime
                 Refresh();
             }
 
-            if (EventSystem.current == null
-                || selectables.Count == 0
-                || !Input.GetKeyDown(KeyCode.Tab))
-            {
-                return;
-            }
-
-            GameObject current = EventSystem.current != null
-                ? EventSystem.current.currentSelectedGameObject
-                : null;
+            EventSystem system = EventSystem.current;
+            if (system == null || selectables.Count == 0) return;
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+            Keyboard keyboard = Keyboard.current;
+            if (keyboard == null || !keyboard.tabKey.wasPressedThisFrame) return;
+            bool reverse = keyboard.shiftKey.isPressed;
+#else
+            if (!Input.GetKeyDown(KeyCode.Tab)) return;
+            bool reverse = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+#endif
+            GameObject current = system.currentSelectedGameObject;
             int index = current != null
                 ? selectables.FindIndex(item => item.gameObject == current)
                 : -1;
-            int direction = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)
-                ? -1
-                : 1;
-            int next = (index + direction + selectables.Count) % selectables.Count;
-            EventSystem.current.SetSelectedGameObject(selectables[next].gameObject);
+            if (index < 0 && reverse) index = 0;
+            int next = (index + (reverse ? -1 : 1) + selectables.Count) % selectables.Count;
+            system.SetSelectedGameObject(selectables[next].gameObject);
         }
     }
 }

@@ -152,29 +152,15 @@ namespace UnityRFramework.Editor.Tests
             profile.Flavor = BuildProfileFlavor.Release;
             profile.Platform.RemoveDefineSymbols.Clear();
 
-            BuildTargetGroup group =
-                UnityEditor.BuildPipeline.GetBuildTargetGroup(profile.Platform.Target);
-            NamedBuildTarget namedTarget = NamedBuildTarget.FromBuildTargetGroup(group);
-            string oldSymbols = PlayerSettings.GetScriptingDefineSymbols(namedTarget);
-            try
-            {
-                PlayerSettings.SetScriptingDefineSymbols(namedTarget, oldSymbols + ";URF_TEST");
-
-                BuildValidationResult result = BuildProfileValidator.Validate(
-                    profile,
-                    BuildRecipe.Player,
-                    CleanState);
-
-                Assert.That(result.CanBuild, Is.False);
-                Assert.That(
-                    result.Errors,
-                    Has.Some.Property("Code").EqualTo(
-                        BuildProfileValidator.ReleaseSecurityCode));
-            }
-            finally
-            {
-                PlayerSettings.SetScriptingDefineSymbols(namedTarget, oldSymbols);
-            }
+            const string symbols = "GAME;URF_TEST";
+            var issues = new List<BuildValidationIssue>();
+            BuildProfileValidator.ValidateReleaseSymbols(profile, symbols, issues);
+            Assert.That(issues, Has.Some.Matches<BuildValidationIssue>(issue =>
+                issue.Level == BuildValidationLevel.Error && issue.Code == BuildProfileValidator.ReleaseSecurityCode));
+            issues.Clear();
+            profile.Platform.RemoveDefineSymbols.Add("URF_TEST");
+            BuildProfileValidator.ValidateReleaseSymbols(profile, symbols, issues);
+            Assert.IsEmpty(issues);
         }
 
         [Test]
@@ -645,28 +631,25 @@ namespace UnityRFramework.Editor.Tests
         }
 
         /// <summary>
-        /// 合法 Profile 应用参数应成功并产出脱敏报告；完成后还原标识字段避免污染工程。
-        /// 目标平台固定为 Windows x86_64，避免跟随活动平台引入与其他测试的顺序耦合。
+        /// 合法 Profile 应用参数应成功并产出脱敏报告；不切换平台，退出时完整恢复设置。
         /// </summary>
         [Test]
         public void Apply_ValidProfile_SucceedsAndReportsRedacted()
         {
             UnityRFrameworkBuildProfile profile = CreateValidProfile();
-            profile.Platform.Target = BuildTarget.StandaloneWindows64;
-
-            string oldCompany = PlayerSettings.companyName;
-            string oldProduct = PlayerSettings.productName;
-            string oldVersion = PlayerSettings.bundleVersion;
-            EditorBuildSettingsScene[] oldScenes = EditorBuildSettings.scenes;
-            bool oldDevelopment = EditorUserBuildSettings.development;
-            bool oldAllowDebugging = EditorUserBuildSettings.allowDebugging;
-            bool oldConnectProfiler = EditorUserBuildSettings.connectProfiler;
-            bool oldDeepProfiling =
-                EditorUserBuildSettings.buildWithDeepProfilingSupport;
-            FullScreenMode oldFullscreen = PlayerSettings.fullScreenMode;
+            profile.Platform.Target = EditorUserBuildSettings.activeBuildTarget;
+            var target = NamedBuildTarget.FromBuildTargetGroup(
+                UnityEditor.BuildPipeline.GetBuildTargetGroup(profile.Platform.Target));
+            profile.Platform.ScriptingBackend = PlayerSettings.GetScriptingBackend(target);
+            profile.Platform.ApiCompatibilityLevel = PlayerSettings.GetApiCompatibilityLevel(target);
+            profile.Platform.IncrementalGC = PlayerSettings.gcIncremental;
+            string root = Path.Combine(Path.GetTempPath(), "URFProfile_" + Guid.NewGuid().ToString("N"));
+            var baseline = BuildSettingsTransaction.Capture(new BuildPipelinePersistence(root), "profile-test");
+            var previousScenes = GetSceneStatePaths(EditorBuildSettings.scenes);
 
             try
             {
+                baseline.MarkApplied();
                 BuildApplyResult result = BuildProfileApplier.Apply(profile);
 
                 string diagnostic = result.Errors.Count > 0
@@ -681,17 +664,14 @@ namespace UnityRFramework.Editor.Tests
             }
             finally
             {
-                PlayerSettings.companyName = oldCompany;
-                PlayerSettings.productName = oldProduct;
-                PlayerSettings.bundleVersion = oldVersion;
-                EditorBuildSettings.scenes = oldScenes;
-                EditorUserBuildSettings.development = oldDevelopment;
-                EditorUserBuildSettings.allowDebugging = oldAllowDebugging;
-                EditorUserBuildSettings.connectProfiler = oldConnectProfiler;
-                EditorUserBuildSettings.buildWithDeepProfilingSupport =
-                    oldDeepProfiling;
-                PlayerSettings.fullScreenMode = oldFullscreen;
+                baseline.Restore();
+                Directory.Delete(root, true);
+                UnityEngine.Object.DestroyImmediate(profile);
             }
+            Assert.AreEqual(baseline.Snapshot.CompanyName, PlayerSettings.companyName);
+            Assert.AreEqual(baseline.Snapshot.ProductName, PlayerSettings.productName);
+            Assert.AreEqual(baseline.Snapshot.BundleVersion, PlayerSettings.bundleVersion);
+            CollectionAssert.AreEqual(previousScenes, GetSceneStatePaths(EditorBuildSettings.scenes));
         }
     }
 }

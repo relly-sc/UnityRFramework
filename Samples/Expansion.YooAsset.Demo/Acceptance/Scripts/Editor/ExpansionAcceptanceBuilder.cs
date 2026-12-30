@@ -6,7 +6,7 @@ using System.Text;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.EventSystems;
+using UnityRFramework.Editor;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using UnityRFramework.Runtime;
@@ -353,10 +353,7 @@ namespace UnityRFramework.Expansion
                 AssetDatabase.LoadAssetAtPath<GameObject>(DemoFrameworkPrefab);
             PrefabUtility.InstantiatePrefab(frameworkPrefab, scene);
 
-            new GameObject(
-                "EventSystem",
-                typeof(EventSystem),
-                typeof(StandaloneInputModule));
+            SampleSceneAssets.CreateEventSystem();
 
             GameObject controllerObject = new GameObject("ExpansionAcceptanceController");
             ExpansionAcceptanceController controller =

@@ -5,7 +5,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.EventSystems;
+using UnityRFramework.Editor;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using UnityRFramework.Expansion;
@@ -961,10 +961,7 @@ namespace UnityRFramework.Expansion
             SetSerializedValue(entry, "primaryButtonText", primaryText);
             SetSerializedValue(entry, "quitButton", quit);
 
-            GameObject eventSystem = new GameObject(
-                "EventSystem",
-                typeof(EventSystem),
-                typeof(StandaloneInputModule));
+            GameObject eventSystem = SampleSceneAssets.CreateEventSystem();
             SceneManager.MoveGameObjectToScene(eventSystem, scene);
         }
 

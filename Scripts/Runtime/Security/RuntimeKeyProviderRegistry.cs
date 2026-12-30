@@ -17,10 +17,10 @@ namespace UnityRFramework.Runtime
         public static void ConfigureContentKeys(IKeyProvider provider)
         {
             if (provider == null) throw new ArgumentNullException(nameof(provider));
-            if (provider is InstallSaveKeyProvider)
+            if (provider is ProjectSaveKeyProvider)
             {
                 throw new RFrameworkException(
-                    "InstallSaveKeyProvider cannot be reused for published content keys.");
+                    $"{provider.GetType().Name} cannot be reused for published content keys.");
             }
 
             lock (SyncRoot)

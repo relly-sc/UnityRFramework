@@ -3,7 +3,6 @@
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using UnityRFramework.Editor;
@@ -48,9 +47,7 @@ namespace UnityRFramework.Sample.Storage.Editor
         {
             SerializedObject serialized = new SerializedObject(storage);
             serialized.FindProperty("storageDirectoryName").stringValue = "SampleStorage";
-            serialized.FindProperty("defaultProtectionMode").enumValueIndex = 1;
-            serialized.FindProperty("defaultProtectionKeyId").stringValue = "SaveKey.SampleStorage";
-            serialized.FindProperty("automaticallyManageSaveKey").boolValue = true;
+            serialized.FindProperty("defaultProtectionMode").enumValueIndex = 0;
             serialized.ApplyModifiedPropertiesWithoutUndo();
         }
 
@@ -71,6 +68,7 @@ namespace UnityRFramework.Sample.Storage.Editor
             InputField level = CreateInput(root.transform, "等级", "1", new Vector2(-450, -400));
             InputField coins = CreateInput(root.transform, "金币", "100", new Vector2(-450, -490));
             Toggle encryption = CreateToggle(root.transform, "加密并认证", new Vector2(-450, -590), resources);
+            encryption.isOn = false;
             Toggle compression = CreateToggle(root.transform, "GZip 压缩", new Vector2(-90, -590), resources);
 
             Button save = CreateButton(root.transform, "保存", new Vector2(200, -220));
@@ -78,8 +76,8 @@ namespace UnityRFramework.Sample.Storage.Editor
             Button delete = CreateButton(root.transform, "删除当前槽位", new Vector2(200, -310));
             Button list = CreateButton(root.transform, "列出全部槽位", new Vector2(560, -310));
             Button corrupt = CreateButton(root.transform, "验证损坏后恢复", new Vector2(200, -400));
-            Button deleteKey = CreateButton(root.transform, "删除测试密钥", new Vector2(560, -400));
-            Button recreateKey = CreateButton(root.transform, "重建测试密钥", new Vector2(200, -490));
+            Button saveAuto = CreateButton(root.transform, "写入自动档", new Vector2(560, -400));
+            Button loadAuto = CreateButton(root.transform, "读取自动档", new Vector2(200, -490));
             Button restart = CreateButton(root.transform, "软重启框架", new Vector2(560, -490));
             Button quit = CreateButton(root.transform, "退出程序", new Vector2(380, -590));
 
@@ -98,8 +96,8 @@ namespace UnityRFramework.Sample.Storage.Editor
             Assign(serialized, "deleteButton", delete);
             Assign(serialized, "listButton", list);
             Assign(serialized, "corruptButton", corrupt);
-            Assign(serialized, "deleteKeyButton", deleteKey);
-            Assign(serialized, "recreateKeyButton", recreateKey);
+            Assign(serialized, "saveAutoButton", saveAuto);
+            Assign(serialized, "loadAutoButton", loadAuto);
             Assign(serialized, "restartButton", restart);
             Assign(serialized, "quitButton", quit);
             Assign(serialized, "environmentText", environment);
@@ -252,7 +250,7 @@ namespace UnityRFramework.Sample.Storage.Editor
             GameObject cameraObject = new GameObject("Main Camera", typeof(Camera), typeof(AudioListener));
             cameraObject.tag = "MainCamera";
             cameraObject.transform.position = new Vector3(0, 0, -10);
-            new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
+            SampleSceneAssets.CreateEventSystem();
         }
 
         private static void Assign(SerializedObject serialized, string property, Object value)

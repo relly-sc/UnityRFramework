@@ -40,16 +40,8 @@ namespace UnityRFramework.Runtime
         private StorageCompressionMode defaultCompressionMode = StorageCompressionMode.None;
 
         [SerializeField]
-        [Tooltip("默认数据保护方式；启用后必须在保存或加载前注入 IDataProtector。")]
+        [Tooltip("默认存档保护方式。启用时从 Resources 加载独立的项目存档密钥。")]
         private StorageProtectionMode defaultProtectionMode = StorageProtectionMode.None;
-
-        [SerializeField]
-        [Tooltip("默认存档密钥标识。轮换时应使用 SaveKey.版本号，并在迁移完成前保留旧密钥。")]
-        private string defaultProtectionKeyId = InstallSaveKeyProvider.DefaultKeyId;
-
-        [SerializeField]
-        [Tooltip("启用存档保护时自动创建安装级 SaveKey。关闭后由项目注入密钥提供器。")]
-        private bool automaticallyManageSaveKey = true;
 
         [SerializeField]
         [Tooltip("默认是否保留上一份存档备份。")]
@@ -60,19 +52,12 @@ namespace UnityRFramework.Runtime
         private bool recoverFromBackupByDefault = true;
 
         private IStorageModule storageModule;
-        private IStorageHelper storageHelper;
-
-        /// <summary>由组件自动创建或项目注入密钥仓后建立的安装级存档密钥提供器。</summary>
-        public InstallSaveKeyProvider ManagedSaveKeyProvider { get; private set; }
 
         /// <summary>当前存档根目录。</summary>
         public string StorageRootPath { get; private set; }
 
-        /// <summary>当前自动管理的安装级密钥仓类型；未启用时为空。</summary>
-        public string ManagedSaveKeyStoreTypeName { get; private set; }
-
-        /// <summary>自动密钥仓初始化失败原因；成功或未启用时为空。</summary>
-        public string ManagedSaveKeyStoreError { get; private set; }
+        /// <summary>项目存档密钥初始化失败原因；未启用或成功时为空。</summary>
+        public string SaveKeyError { get; private set; }
 
         protected override void Awake()
         {
@@ -87,7 +72,6 @@ namespace UnityRFramework.Runtime
         public void SetHelper(IStorageHelper helper)
         {
             GetStorageModule().SetHelper(helper);
-            storageHelper = helper;
         }
 
         /// <summary>替换存档序列化器。</summary>
@@ -99,85 +83,55 @@ namespace UnityRFramework.Runtime
         /// <summary>注入或移除存档数据保护器。</summary>
         public void SetDataProtector(IDataProtector protector)
         {
-            ManagedSaveKeyProvider = null;
-            ManagedSaveKeyStoreTypeName = string.Empty;
-            ManagedSaveKeyStoreError = string.Empty;
             GetStorageModule().SetDataProtector(protector);
+            if (protector != null) SaveKeyError = string.Empty;
         }
 
-        /// <summary>使用指定密钥仓确保安装级 SaveKey，并立即接入默认数据保护器。</summary>
-        /// <remarks>缺失密钥仅在默认 Helper 确认存档目录为空时创建；无法确认或已有文件时拒绝创建。</remarks>
-        public void SetManagedSaveKeyStore(
-            IKeyStore keyStore,
-            string keyId = InstallSaveKeyProvider.DefaultKeyId)
+        /// <summary>使用项目的 SaveKey.bytes 内容；校验失败时阻止写入，不回退到其他密钥。</summary>
+        public void SetProjectSaveKey(byte[] file)
         {
-            if (keyStore == null) throw new ArgumentNullException(nameof(keyStore));
-
-            ManagedSaveKeyProvider = null;
-            ManagedSaveKeyStoreTypeName = string.Empty;
-            ManagedSaveKeyStoreError = string.Empty;
-            GetStorageModule().SetDataProtector(null);
-            var provider = new InstallSaveKeyProvider(keyStore);
+            SetDataProtector(null);
             try
             {
-                byte[] existing = null;
-                try
-                {
-                    if (!provider.TryGetKey(keyId, out existing))
-                    {
-                        // 只有确认默认本地存档目录为空，才能将缺失密钥视为首次创建。
-                        if (!(storageHelper is DefaultStorageHelper localHelper))
-                            throw new RFrameworkException("Save key is unavailable. Cannot confirm an empty local storage; install an existing key or provide a custom data protector.");
-                        if (localHelper.HasStorageFiles())
-                            throw new RFrameworkException("Save key is unavailable and storage files already exist. The key will not be regenerated; restore the original key before saving.");
-                        provider.EnsureKey(keyId);
-                    }
-                }
-                finally
-                {
-                    if (existing != null) Array.Clear(existing, 0, existing.Length);
-                }
+                var provider = new ProjectSaveKeyProvider(file);
+                SetDataProtector(new DefaultDataProtector(provider));
             }
             catch (Exception exception)
             {
-                ManagedSaveKeyStoreError = exception.Message;
+                SaveKeyError = exception.Message;
                 throw;
             }
-            ManagedSaveKeyProvider = provider;
-            ManagedSaveKeyStoreTypeName = keyStore.GetType().FullName;
-            defaultProtectionKeyId = keyId;
-            GetStorageModule().SetDataProtector(new DefaultDataProtector(provider));
         }
 
-        /// <summary>保存槽位；未提供选项时使用 Inspector 默认值。</summary>
-        /// <exception cref="RFrameworkException">自动密钥初始化失败尚未解决，拒绝保存，包括显式明文选项。</exception>
+        /// <summary>保存槽位；未指定的选项继承 Inspector 默认值。</summary>
+        /// <exception cref="RFrameworkException">项目存档密钥初始化失败尚未解决，拒绝保存，包括显式明文选项。</exception>
         public Task<StorageResult> SaveAsync<T>(
             string slotName, T data, StorageOptions options = null,
             CancellationToken ct = default(CancellationToken))
         {
             ThrowIfSaveKeyInitializationFailed();
-            return storageModule.SaveAsync(slotName, data, options ?? CreateDefaultOptions(), ct);
+            return GetStorageModule().SaveAsync(slotName, data, ResolveOptions(options), ct);
         }
 
         /// <summary>写入固定的自动存档槽位；普通保存接口不能覆盖该槽位。</summary>
-        /// <exception cref="RFrameworkException">自动密钥初始化失败尚未解决，拒绝保存。</exception>
+        /// <exception cref="RFrameworkException">项目存档密钥初始化失败尚未解决，拒绝保存。</exception>
         public Task<StorageResult> SaveAutoAsync<T>(
             T data, StorageOptions options = null,
             CancellationToken ct = default(CancellationToken))
         {
             ThrowIfSaveKeyInitializationFailed();
             return GetStorageModule().SaveAutoAsync(
-                data, options ?? CreateDefaultOptions(), ct);
+                data, ResolveOptions(options), ct);
         }
 
-        /// <summary>加载槽位；未提供选项时使用 Inspector 默认值。</summary>
+        /// <summary>加载槽位；未指定的选项继承 Inspector 默认值。</summary>
         public Task<StorageLoadResult<T>> LoadAsync<T>(
             string slotName, StorageOptions options = null,
             IStorageMigration<T> migration = null,
             CancellationToken ct = default(CancellationToken))
         {
-            return storageModule.LoadAsync(
-                slotName, options ?? CreateDefaultOptions(), migration, ct);
+            return GetStorageModule().LoadAsync(
+                slotName, ResolveOptions(options), migration, ct);
         }
 
         /// <summary>只加载槽位备份并按需迁移，不改写主档或备份；成功后仍需业务校验。</summary>
@@ -188,7 +142,7 @@ namespace UnityRFramework.Runtime
             CancellationToken ct = default(CancellationToken))
         {
             return GetStorageModule().LoadBackupAsync<T>(
-                slotName, options ?? CreateDefaultOptions(), migration, ct);
+                slotName, ResolveOptions(options), migration, ct);
         }
 
         /// <summary>删除槽位及其备份。</summary>
@@ -198,7 +152,7 @@ namespace UnityRFramework.Runtime
             return storageModule.DeleteAsync(slotName, ct);
         }
 
-        /// <summary>检查槽位是否存在。</summary>
+        /// <summary>仅检查主档是否存在；仅剩备份时请查询槽位列表。</summary>
         public Task<bool> ExistsAsync(
             string slotName, CancellationToken ct = default(CancellationToken))
         {
@@ -212,16 +166,20 @@ namespace UnityRFramework.Runtime
             return storageModule.GetSlotsAsync(ct);
         }
 
-        private StorageOptions CreateDefaultOptions()
+        private StorageOptions ResolveOptions(StorageOptions options)
+        {
+            StorageOptions defaults = CreateDefaultOptions();
+            return options == null ? defaults : options.WithDefaults(defaults);
+        }
+
+        /// <summary>创建当前组件读写默认值的独立副本，修改副本不会改变面板或其他请求。</summary>
+        public StorageOptions CreateDefaultOptions()
         {
             return new StorageOptions
             {
                 Version = Math.Max(1, defaultVersion),
                 CompressionMode = defaultCompressionMode,
                 ProtectionMode = defaultProtectionMode,
-                KeyId = string.IsNullOrWhiteSpace(defaultProtectionKeyId)
-                    ? InstallSaveKeyProvider.DefaultKeyId
-                    : defaultProtectionKeyId.Trim(),
                 CreateBackup = createBackupByDefault,
                 RecoverFromBackup = recoverFromBackupByDefault
             };
@@ -229,44 +187,30 @@ namespace UnityRFramework.Runtime
 
         private void ThrowIfSaveKeyInitializationFailed()
         {
-            if (!string.IsNullOrEmpty(ManagedSaveKeyStoreError))
-                throw new RFrameworkException("Storage key is unavailable; saving is blocked until key initialization is resolved. " + ManagedSaveKeyStoreError);
+            if (!string.IsNullOrEmpty(SaveKeyError))
+                throw new RFrameworkException("Storage key is unavailable; saving is blocked until key initialization is resolved. " + SaveKeyError);
         }
 
         private void InstallDefaultDataProtection()
         {
-            if (defaultProtectionMode != StorageProtectionMode.EncryptedAndAuthenticated
-                || !automaticallyManageSaveKey)
-            {
-                return;
-            }
-
-            string keyId = string.IsNullOrWhiteSpace(defaultProtectionKeyId)
-                ? InstallSaveKeyProvider.DefaultKeyId
-                : defaultProtectionKeyId.Trim();
+            if (defaultProtectionMode != StorageProtectionMode.EncryptedAndAuthenticated) return;
+            byte[] bytes = null;
             try
             {
-                SetManagedSaveKeyStore(CreateAutomaticKeyStore(), keyId);
+                TextAsset asset = Resources.Load<TextAsset>(ProjectSaveKeyProvider.ResourcePath);
+                bytes = asset != null ? asset.bytes : null;
+                SetProjectSaveKey(bytes);
             }
             catch (Exception exception)
             {
-                ManagedSaveKeyProvider = null;
-                ManagedSaveKeyStoreTypeName = string.Empty;
-                ManagedSaveKeyStoreError = exception.Message;
-                GetStorageModule().SetDataProtector(null);
-                Debug.LogError("自动密钥管理初始化失败：" + exception.Message, this);
+                SetDataProtector(null);
+                SaveKeyError = exception.Message;
+                Debug.LogError("项目存档密钥初始化失败：" + exception.Message, this);
             }
-        }
-
-        private static IKeyStore CreateAutomaticKeyStore()
-        {
-            string directoryName = Application.isEditor ? "EditorKeys" : "Keys";
-            string rootDirectory = Path.Combine(
-                Application.persistentDataPath,
-                "UnityRFramework",
-                directoryName);
-
-            return InstallSaveKeyStoreRegistry.Create(rootDirectory);
+            finally
+            {
+                if (bytes != null) Array.Clear(bytes, 0, bytes.Length);
+            }
         }
 
         private IStorageModule GetStorageModule()

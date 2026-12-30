@@ -42,6 +42,28 @@ namespace UnityRFramework.Editor
 
         private static string HotUpdateRoot => Root + "/GameAssets/HotUpdate";
 
+        [MenuItem("CONTEXT/HybridClrBuildConfiguration/修正示例热更输出目录")]
+        private static void RepairDemoPath(MenuCommand command)
+        {
+            var settings = command.context as HybridClrBuildConfiguration;
+            if (!TryMigrateOfficialDemoPath(settings))
+                Debug.Log("仅修正已失效的官方 HybridCLR 示例输出目录。");
+        }
+
+        /// <summary>仅由用户显式触发，不在加载配置或预检时改动项目。</summary>
+        internal static bool TryMigrateOfficialDemoPath(HybridClrBuildConfiguration settings)
+        {
+            if (settings == null) return false;
+            string path = settings.OutputAssetRoot?.Trim().Replace('\\', '/').TrimEnd('/');
+            if (string.IsNullOrEmpty(path) || AssetDatabase.IsValidFolder(path)
+                || !path.EndsWith("/Expansion.HybridCLR.Demo/GameAssets/HotUpdate", StringComparison.OrdinalIgnoreCase)
+                || !AssetDatabase.IsValidFolder(HotUpdateRoot)) return false;
+            Undo.RecordObject(settings, "修正示例热更输出目录");
+            settings.OutputAssetRoot = HotUpdateRoot;
+            EditorUtility.SetDirty(settings);
+            return true;
+        }
+
         private static string GeneratedRoot => Root + "/Generated";
 
         private static string BootScene =>

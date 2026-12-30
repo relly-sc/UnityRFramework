@@ -26,7 +26,7 @@ namespace UnityRFramework.Editor
             SerializedProperty exportConfig = serializedObject.FindProperty("ExportConfig");
             SerializedProperty exportLocalization = serializedObject.FindProperty("ExportLocalization");
             EditorGUILayout.PropertyField(exportConfig, new GUIContent("导出 Config"));
-            EditorGUILayout.PropertyField(exportLocalization, new GUIContent("导出 Localization"));
+            EditorGUILayout.PropertyField(exportLocalization, new GUIContent("导出 Localization（CSV）"));
             using (new EditorGUI.DisabledScope(!exportConfig.boolValue))
             {
                 EditorGUILayout.LabelField("Config 路径", EditorStyles.boldLabel);
@@ -82,7 +82,7 @@ namespace UnityRFramework.Editor
             {
                 EditorGUILayout.Space(4f);
                 EditorGUILayout.LabelField("Localization", EditorStyles.boldLabel);
-                DrawDirectory(options, "LocalizationSourceDirectory", "Localization 源目录");
+                DrawDirectory(options, "LocalizationSourceDirectory", "Localization CSV 源目录");
                 DrawDirectory(options, "LocalizationOutputDirectory", "Localization 输出目录");
                 EditorGUILayout.PropertyField(
                     options.FindPropertyRelative("ExportLocalizationBundle"));

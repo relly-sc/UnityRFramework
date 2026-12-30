@@ -1,7 +1,7 @@
 {
   "name": "com.relly-sc.unityrframework.samples",
-  "version": "2.0.1",
-  "minimumFrameworkVersion": "2.0.0",
+  "version": "3.0.0",
+  "minimumFrameworkVersion": "3.0.0",
   "displayName": "UnityRFramework Samples",
   "description": "UnityRFramework 官方示例、验收场景与可选扩展。按需导入，不属于框架核心运行依赖。",
   "documentationUrl": "https://github.com/relly-sc/UnityRFramework-Samples/blob/main/README.md",
@@ -30,7 +30,7 @@
     },
     {
       "displayName": "Sample.Storage",
-      "description": "内置 Storage 模块的独立轻量验收场景，覆盖普通与加密存档、多槽位、压缩、备份恢复、密钥丢失和软重启。",
+      "description": "内置 Storage 存档示例，覆盖手动与自动槽位、项目密钥加密、压缩、备份恢复和软重启。",
       "path": "Samples~/Sample.Storage"
     },
     {
@@ -50,8 +50,28 @@
     },
     {
       "displayName": "Expansion.UI",
-      "description": "可选 UGUI 通用组件与编辑器工具，包含自动绑定、Prefab 检查、SpriteAtlas、模态弹窗、Toast、Safe Area、虚拟列表和红点树；不含验收场景。",
+      "description": "可选 UGUI 通用组件与编辑器工具，包含自动绑定、Prefab 检查、SpriteAtlas、模态弹窗、Toast、Safe Area、指针跟随提示、虚拟列表和红点树；不含验收场景。",
       "path": "Samples~/Expansion.UI"
+    },
+    {
+      "displayName": "Expansion.ColorPicker",
+      "description": "独立 UGUI 调色板，支持 HSV 拖选、透明度、十六进制色值和实时预览。",
+      "path": "Samples~/Expansion.ColorPicker"
+    },
+    {
+      "displayName": "Expansion.SoftKeyboard",
+      "description": "独立 UGUI 屏幕软键盘，支持英文、整数、小数、正负号、退格、确认和取消。",
+      "path": "Samples~/Expansion.SoftKeyboard"
+    },
+    {
+      "displayName": "Expansion.VideoPlayer",
+      "description": "独立 UGUI 视频播放器，支持视频剪辑、本地或远程 URL、进度、音量和画布内全屏。",
+      "path": "Samples~/Expansion.VideoPlayer"
+    },
+    {
+      "displayName": "Expansion.Carousel",
+      "description": "独立 UGUI 循环分页轮播，支持数据绑定、三页复用、拖动吸附、自动轮播和手动翻页。",
+      "path": "Samples~/Expansion.Carousel"
     },
     {
       "displayName": "Expansion.UI.Demo",
@@ -77,26 +97,6 @@
       "displayName": "Expansion.Obfuz.HybridCLR",
       "description": "Obfuz 与 HybridCLR 的可选联合构建扩展，在构建 Player 前联合生成桥接代码，并处理热更程序集混淆与 AOT 基线；自动安装基础扩展及固定版本 Obfuz4HybridCLR。普通 Player 无需导入。",
       "path": "Samples~/Expansion.Obfuz.HybridCLR"
-    },
-    {
-      "displayName": "Expansion.Security.Android",
-      "description": "Android 本地存档密钥保护扩展，使用 Android Keystore 的不可导出 AES 密钥保护 Storage 安装级 SaveKey；仅适用于 Android Player。",
-      "path": "Samples~/Expansion.Security.Android"
-    },
-    {
-      "displayName": "Expansion.Security.iOS",
-      "description": "iOS 本地存档密钥保护扩展，使用系统 Keychain 保存 Storage 安装级 SaveKey；仅适用于 iOS Player。",
-      "path": "Samples~/Expansion.Security.iOS"
-    },
-    {
-      "displayName": "Expansion.Security.macOS",
-      "description": "macOS 本地存档密钥保护扩展，使用数据保护 Keychain 保存 Storage 安装级 SaveKey；适用于 macOS IL2CPP Player。",
-      "path": "Samples~/Expansion.Security.macOS"
-    },
-    {
-      "displayName": "Expansion.Security.Windows",
-      "description": "Windows 本地存档密钥保护扩展，使用当前用户 DPAPI 保护 Storage 安装级 SaveKey；仅适用于 Windows Editor 与 Player。",
-      "path": "Samples~/Expansion.Security.Windows"
     },
     {
       "displayName": "Expansion.YooAsset.Demo",

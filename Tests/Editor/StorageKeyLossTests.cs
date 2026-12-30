@@ -4,7 +4,9 @@ using System.Reflection;
 using System.Text;
 using NUnit.Framework;
 using RFramework;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityRFramework.Runtime;
 
 namespace UnityRFramework.Editor.Tests
@@ -15,14 +17,12 @@ namespace UnityRFramework.Editor.Tests
         private string root;
         private GameObject owner;
         private StorageComponent component;
-        private FileKeyStore keys;
         private DefaultStorageHelper helper;
 
         [SetUp]
         public void SetUp()
         {
             root = Path.Combine(Path.GetTempPath(), "UnityRFrameworkKeyLossTests", Guid.NewGuid().ToString("N"));
-            keys = new FileKeyStore(Path.Combine(root, "Keys"));
             CreateComponent();
         }
 
@@ -34,23 +34,46 @@ namespace UnityRFramework.Editor.Tests
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
 
+        [Test]
+        public void BuildPreflightValidatesOnlyEncryptedScenesWithoutCreatingKeys()
+        {
+            var scene = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                SceneManager.MoveGameObjectToScene(owner, scene);
+                string path = Path.Combine(root, "SaveKey.bytes");
+                SetField("defaultProtectionMode", StorageProtectionMode.None);
+                Assert.IsNull(StorageKeyBuildValidator.CheckScene(scene, path));
+                SetField("defaultProtectionMode", StorageProtectionMode.EncryptedAndAuthenticated);
+                Assert.IsNotNull(StorageKeyBuildValidator.CheckScene(scene, path));
+                Assert.IsFalse(File.Exists(path));
+                byte[] invalid = ConfigKeyFile.Encode(new byte[32], 17);
+                File.WriteAllBytes(path, invalid);
+                Assert.IsNotNull(StorageKeyBuildValidator.CheckScene(scene, path));
+                CollectionAssert.AreEqual(invalid, File.ReadAllBytes(path));
+                File.WriteAllBytes(path, ProjectSaveKeyProvider.GenerateFile());
+                Assert.IsNull(StorageKeyBuildValidator.CheckScene(scene, path));
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(scene);
+            }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void RestartWithLostKeyDoesNotCreateSameKeyOrOverwriteSave(bool backupOnly)
         {
-            component.SetManagedSaveKeyStore(keys);
+            component.SetProjectSaveKey(ProjectSaveKeyProvider.GenerateFile());
             Assert.IsTrue(component.SaveAsync("slot", "backup").GetAwaiter().GetResult().Succeeded);
             Assert.IsTrue(component.SaveAsync("slot", "primary").GetAwaiter().GetResult().Succeeded);
             if (backupOnly) File.Delete(Path.Combine(root, "Saves", "slot.save"));
             byte[] backup = File.ReadAllBytes(Path.Combine(root, "Saves", "slot.save.bak"));
             byte[] primary = backupOnly ? null : File.ReadAllBytes(Path.Combine(root, "Saves", "slot.save"));
-            Assert.IsTrue(keys.Delete("SaveKey"));
             CreateComponent();
 
-            Assert.Throws<RFrameworkException>(() => component.SetManagedSaveKeyStore(keys));
-            Assert.IsFalse(keys.TryRead("SaveKey", out _), "丢钥后不得重建同名密钥。");
-            Assert.IsNull(component.ManagedSaveKeyProvider);
-            Assert.IsNotEmpty(component.ManagedSaveKeyStoreError);
+            Assert.Throws<RFrameworkException>(() => component.SetProjectSaveKey(null));
+            Assert.IsNotEmpty(component.SaveKeyError);
             var load = backupOnly ? component.LoadBackupAsync<string>("slot") : component.LoadAsync<string>("slot");
             Assert.AreEqual(StorageExceptionReason.KeyUnavailable, load.GetAwaiter().GetResult().Reason);
             Assert.Throws<RFrameworkException>(() => component.SaveAsync("slot", "replacement", new StorageOptions()));
@@ -61,116 +84,209 @@ namespace UnityRFramework.Editor.Tests
         }
 
         [Test]
-        public void FirstInstallCreatesKeyAndRestartReusesIt()
+        public void ProjectKeyReadsCopiedSaveAcrossInstallationsAndRejectsWrongKey()
         {
-            component.SetManagedSaveKeyStore(keys);
-            Assert.IsTrue(keys.TryRead("SaveKey", out byte[] original));
-            try
+            string path = Path.Combine(root, "Resources", "UnityRFramework", "SaveKey.bytes");
+            Assert.IsTrue(SaveKeyFileGenerator.TryCreate(path));
+            byte[] file = File.ReadAllBytes(path);
+            Assert.IsFalse(SaveKeyFileGenerator.TryCreate(path));
+            CollectionAssert.AreEqual(file, File.ReadAllBytes(path));
+            component.SetProjectSaveKey(file);
+            Array.Clear(file, 0, file.Length);
+            Assert.AreEqual(ProjectSaveKeyProvider.KeyId, component.CreateDefaultOptions().KeyId);
+            Assert.IsTrue(component.SaveAutoAsync("private-progress").GetAwaiter().GetResult().Succeeded);
+            string source = Path.Combine(root, "Saves", "auto.save");
+            byte[] encrypted = File.ReadAllBytes(source);
+            StringAssert.DoesNotContain("private-progress", Encoding.UTF8.GetString(encrypted));
+            CreateComponent();
+            string destination = Path.Combine(root, "OtherInstallation");
+            helper.Initialize(destination);
+            File.Copy(source, Path.Combine(destination, "auto.save"));
+            component.SetProjectSaveKey(File.ReadAllBytes(path));
+            Assert.AreEqual("private-progress", component.LoadAsync<string>("auto").GetAwaiter().GetResult().Data);
+
+            component.SetProjectSaveKey(ProjectSaveKeyProvider.GenerateFile());
+            Assert.AreEqual(StorageExceptionReason.AuthenticationFailed,
+                component.LoadAsync<string>("auto").GetAwaiter().GetResult().Reason);
+            component.SetProjectSaveKey(File.ReadAllBytes(path));
+            encrypted[encrypted.Length - 1] ^= 1;
+            File.WriteAllBytes(Path.Combine(destination, "auto.save"), encrypted);
+            Assert.AreEqual(StorageExceptionReason.AuthenticationFailed,
+                component.LoadAsync<string>("auto").GetAwaiter().GetResult().Reason);
+        }
+
+        [Test]
+        public void ReplaceKeyPreservesOriginalAndOnlyOldKeyCanReadPreviousSave()
+        {
+            string path = Path.Combine(root, "SaveKey.bytes");
+            string backup = Path.Combine(root, "previous.bytes");
+            Assert.IsTrue(SaveKeyFileGenerator.TryCreate(path));
+            byte[] previous = File.ReadAllBytes(path);
+            component.SetProjectSaveKey(previous);
+            Assert.IsTrue(component.SaveAutoAsync("progress").GetAwaiter().GetResult().Succeeded);
+            string save = Path.Combine(root, "Saves", "auto.save");
+            byte[] encrypted = File.ReadAllBytes(save);
+
+            Assert.IsTrue(SaveKeyFileGenerator.TryReplace(path, () => backup));
+            byte[] current = File.ReadAllBytes(path);
+            Assert.IsTrue(ProjectSaveKeyProvider.IsValidFile(current));
+            Assert.IsTrue(previous.AsSpan().SequenceEqual(File.ReadAllBytes(backup)));
+            component.SetProjectSaveKey(current);
+            Assert.AreEqual(StorageExceptionReason.AuthenticationFailed,
+                component.LoadAsync<string>("auto").GetAwaiter().GetResult().Reason);
+            component.SetProjectSaveKey(File.ReadAllBytes(backup));
+            Assert.AreEqual("progress", component.LoadAsync<string>("auto").GetAwaiter().GetResult().Data);
+            CollectionAssert.AreEqual(encrypted, File.ReadAllBytes(save));
+            Assert.IsEmpty(Directory.GetFiles(root, "*~"));
+        }
+
+        [Test]
+        public void CancelOrFailedBackupLeavesBothKeysUnchanged()
+        {
+            string path = Path.Combine(root, "SaveKey.bytes");
+            string existing = Path.Combine(root, "previous.bytes");
+            SaveKeyFileGenerator.TryCreate(path);
+            SaveKeyFileGenerator.TryCreate(existing);
+            byte[] original = File.ReadAllBytes(path);
+            byte[] other = File.ReadAllBytes(existing);
+
+            Assert.IsFalse(SaveKeyFileGenerator.TryReplace(path, () => null));
+            Assert.IsFalse(SaveKeyFileGenerator.TryReplace(path, () => string.Empty));
+            Assert.Throws<IOException>(() => SaveKeyFileGenerator.TryReplace(path, () => existing));
+            Assert.Throws<IOException>(() => SaveKeyFileGenerator.TryReplace(path,
+                () => Path.Combine(Application.dataPath, "..", "Docs", Guid.NewGuid().ToString("N"), "backup.bytes")));
+            Assert.Catch<IOException>(() => SaveKeyFileGenerator.TryReplace(path,
+                () => Path.Combine(root, "absent", "backup.bytes")));
+            Assert.IsTrue(original.AsSpan().SequenceEqual(File.ReadAllBytes(path)));
+            Assert.IsTrue(other.AsSpan().SequenceEqual(File.ReadAllBytes(existing)));
+            Assert.AreEqual(2, Directory.GetFiles(root).Length);
+        }
+
+        [Test]
+        public void InvalidOrExternallyChangedKeyCannotBeReplaced()
+        {
+            string path = Path.Combine(root, "SaveKey.bytes");
+            string backup = Path.Combine(root, "previous.bytes");
+            Assert.Throws<FileNotFoundException>(() => SaveKeyFileGenerator.TryReplace(path, () => backup));
+            File.WriteAllBytes(path, new byte[32]);
+            Assert.Throws<IOException>(() => SaveKeyFileGenerator.TryReplace(path, () => backup));
+            Assert.IsFalse(File.Exists(backup));
+            File.WriteAllBytes(path, ProjectSaveKeyProvider.GenerateFile());
+            byte[] changed = ProjectSaveKeyProvider.GenerateFile();
+            Assert.Throws<IOException>(() => SaveKeyFileGenerator.TryReplace(path, () =>
             {
-                Assert.IsTrue(component.SaveAsync("slot", "saved").GetAwaiter().GetResult().Succeeded);
-                CreateComponent();
-                component.SetManagedSaveKeyStore(keys);
-                Assert.IsTrue(keys.TryRead("SaveKey", out byte[] restarted));
-                try { CollectionAssert.AreEqual(original, restarted); }
-                finally { Array.Clear(restarted, 0, restarted.Length); }
-                Assert.AreEqual("saved", component.LoadAsync<string>("slot").GetAwaiter().GetResult().Data);
+                File.WriteAllBytes(path, changed);
+                return backup;
+            }));
+            Assert.IsTrue(changed.AsSpan().SequenceEqual(File.ReadAllBytes(path)));
+            Assert.IsEmpty(Directory.GetFiles(root, "*~"));
+        }
+
+#if UNITY_EDITOR_WIN
+        [Test]
+        public void LockedProjectKeyKeepsOriginalAndVerifiedBackupWithoutTemporaryFile()
+        {
+            string path = Path.Combine(root, "SaveKey.bytes");
+            string backup = Path.Combine(root, "previous.bytes");
+            SaveKeyFileGenerator.TryCreate(path);
+            byte[] original = File.ReadAllBytes(path);
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                Assert.Catch<IOException>(() => SaveKeyFileGenerator.TryReplace(path, () => backup));
             }
-            finally { Array.Clear(original, 0, original.Length); }
+            Assert.IsTrue(original.AsSpan().SequenceEqual(File.ReadAllBytes(path)));
+            Assert.IsTrue(original.AsSpan().SequenceEqual(File.ReadAllBytes(backup)));
+            Assert.IsEmpty(Directory.GetFiles(root, "*~"));
+        }
+#endif
+
+        [Test]
+        public void RecoveredEncryptedAutoSaveKeepsGoodBackupThenRotatesNormally()
+        {
+            component.SetProjectSaveKey(ProjectSaveKeyProvider.GenerateFile());
+            SetField("defaultCompressionMode", StorageCompressionMode.GZip);
+            Assert.IsTrue(component.SaveAutoAsync("good").GetAwaiter().GetResult().Succeeded);
+            Assert.IsTrue(component.SaveAutoAsync("latest").GetAwaiter().GetResult().Succeeded);
+            string path = Path.Combine(root, "Saves", "auto.save");
+            byte[] goodBackup = File.ReadAllBytes(path + ".bak");
+            byte[] damaged = File.ReadAllBytes(path);
+            damaged[damaged.Length - 1] ^= 1;
+            File.WriteAllBytes(path, damaged);
+            var loaded = component.LoadAsync<string>("auto").GetAwaiter().GetResult();
+            Assert.IsTrue(loaded.RecoveredFromBackup);
+            Assert.AreEqual("good", loaded.Data);
+            CollectionAssert.AreEqual(damaged, File.ReadAllBytes(path));
+            Assert.IsTrue(component.SaveAutoAsync("restored").GetAwaiter().GetResult().Succeeded);
+            CollectionAssert.AreEqual(goodBackup, File.ReadAllBytes(path + ".bak"));
+            Assert.AreEqual("good", component.LoadBackupAsync<string>("auto").GetAwaiter().GetResult().Data);
+            Assert.IsTrue(component.SaveAutoAsync("next").GetAwaiter().GetResult().Succeeded);
+            Assert.AreEqual("restored", component.LoadBackupAsync<string>("auto").GetAwaiter().GetResult().Data);
+            Assert.AreEqual(2, Directory.GetFiles(Path.GetDirectoryName(path)).Length);
         }
 
         [Test]
-        public void ExplicitRotationPreservesOldKeyAndLoadsOldBackup()
+        public void MissingOrDamagedProjectKeyBlocksSavesAndCannotReplaceOriginalFile()
         {
-            component.SetManagedSaveKeyStore(keys);
-            Assert.IsTrue(component.SaveAsync("slot", "old").GetAwaiter().GetResult().Succeeded);
-            Assert.IsTrue(component.ManagedSaveKeyProvider.RotateKey("SaveKey.v2"));
-            component.SetManagedSaveKeyStore(keys, "SaveKey.v2");
-            Assert.IsTrue(component.SaveAsync("slot", "new").GetAwaiter().GetResult().Succeeded);
-            Assert.IsTrue(keys.TryRead("SaveKey", out byte[] oldKey));
-            Array.Clear(oldKey, 0, oldKey.Length);
-            var backup = component.LoadBackupAsync<string>("slot").GetAwaiter().GetResult();
-            Assert.IsTrue(backup.Succeeded, backup.Message);
-            Assert.IsTrue(backup.RecoveredFromBackup);
-            Assert.AreEqual("old", backup.Data);
+            string path = Path.Combine(root, "SaveKey.bytes");
+            byte[] file = ProjectSaveKeyProvider.GenerateFile();
+            component.SetProjectSaveKey(file);
+            Assert.IsTrue(component.SaveAsync("slot", "valid").GetAwaiter().GetResult().Succeeded);
+            string save = Path.Combine(root, "Saves", "slot.save");
+            byte[] original = File.ReadAllBytes(save);
+            file[10] ^= 1;
+            File.WriteAllBytes(path, file);
+            Assert.IsFalse(SaveKeyFileGenerator.TryCreate(path));
+            CollectionAssert.AreEqual(file, File.ReadAllBytes(path));
+            foreach (byte[] bad in new byte[][] { null, file, new byte[32] })
+            {
+                Assert.Throws<RFrameworkException>(() => component.SetProjectSaveKey(bad));
+                Assert.IsNotEmpty(component.SaveKeyError);
+                Assert.AreEqual(StorageExceptionReason.KeyUnavailable,
+                    component.LoadAsync<string>("slot").GetAwaiter().GetResult().Reason);
+                Assert.Throws<RFrameworkException>(() => component.SaveAutoAsync("new"));
+                Assert.Throws<RFrameworkException>(() => component.SaveAsync("slot", "new",
+                    new StorageOptions { ProtectionMode = StorageProtectionMode.None }));
+            }
+            CollectionAssert.AreEqual(original, File.ReadAllBytes(save));
         }
 
         [Test]
-        public void MissingRotationKeyIsNotAutomaticallyCreatedForAnExistingSave()
+        public void ProjectKeyRejectsContentKeysAndCannotBeRegisteredForBundles()
         {
-            component.SetManagedSaveKeyStore(keys);
-            component.SaveAsync("slot", "old").GetAwaiter().GetResult();
-            Assert.Throws<RFrameworkException>(() => component.SetManagedSaveKeyStore(keys, "SaveKey.v2"));
-            Assert.IsFalse(keys.TryRead("SaveKey.v2", out _));
-            component.SetManagedSaveKeyStore(keys);
-            Assert.IsEmpty(component.ManagedSaveKeyStoreError);
-            Assert.AreEqual("old", component.LoadAsync<string>("slot").GetAwaiter().GetResult().Data);
-        }
-
-        [TestCase(true)]
-        [TestCase(false)]
-        public void MalformedOrUnreadableKeyIsNotReplaced(bool malformed)
-        {
-            component.SetManagedSaveKeyStore(keys);
-            component.SaveAsync("slot", "saved").GetAwaiter().GetResult();
-            string keyPath = Directory.GetFiles(Path.Combine(root, "Keys"), "*.key")[0];
-            if (malformed) File.WriteAllBytes(keyPath, new byte[] { 1, 2, 3 });
-            byte[] original = File.ReadAllBytes(keyPath);
-            IKeyStore store = malformed ? keys : (IKeyStore)new UnreadableKeyStore();
-            CreateComponent();
-            Assert.Throws<RFrameworkException>(() => component.SetManagedSaveKeyStore(store));
-            CollectionAssert.AreEqual(original, File.ReadAllBytes(keyPath));
-            Assert.Throws<RFrameworkException>(() => component.SaveAsync("slot", "replacement"));
+            var provider = new ProjectSaveKeyProvider(ProjectSaveKeyProvider.GenerateFile());
+            Assert.IsFalse(provider.TryGetKey(ConfigKeyFile.DefaultKeyId, out _));
+            Assert.IsFalse(provider.TryGetKey("SaveKey", out _));
+            Assert.Throws<RFrameworkException>(() => RuntimeKeyProviderRegistry.ConfigureContentKeys(provider));
+            Assert.IsFalse(ProjectSaveKeyProvider.IsValidFile(ConfigKeyFile.Encode(new byte[32], 17)));
+            Assert.Throws<RFrameworkException>(() => ConfigKeyFile.Decode(ProjectSaveKeyProvider.GenerateFile()));
         }
 
         [Test]
-        public void PlainSaveAlsoRequiresExplicitDecisionBeforeCreatingAKey()
+        public void PartialOptionsRetainProtectionCompressionAndBackupDefaults()
         {
-            Assert.IsTrue(component.SaveAsync("slot", "plain", new StorageOptions()).GetAwaiter().GetResult().Succeeded);
-            byte[] original = File.ReadAllBytes(Path.Combine(root, "Saves", "slot.save"));
-            Assert.Throws<RFrameworkException>(() => component.SetManagedSaveKeyStore(keys));
-            Assert.IsFalse(keys.TryRead("SaveKey", out _));
-            CollectionAssert.AreEqual(original, File.ReadAllBytes(Path.Combine(root, "Saves", "slot.save")));
-        }
-
-        [Test]
-        public void RemovedTestSavesAllowNewInstallKeyWithoutTouchingOldFiles()
-        {
-            component.SetManagedSaveKeyStore(keys);
-            component.SaveAsync("slot", "saved").GetAwaiter().GetResult();
-            keys.Delete("SaveKey");
-            component.DeleteAsync("slot").GetAwaiter().GetResult();
-            CreateComponent();
-            Assert.DoesNotThrow(() => component.SetManagedSaveKeyStore(keys));
-            Assert.IsTrue(keys.TryRead("SaveKey", out byte[] generated));
-            Array.Clear(generated, 0, generated.Length);
-        }
-
-        [Test]
-        public void SwappedLocalHelperUsesItsActualDirectoryInsteadOfComponentDisplayPath()
-        {
-            helper.Initialize(Path.Combine(root, "OtherSaves"));
-            helper.WriteAtomicAsync("slot", new byte[] { 1, 2, 3 }, true, default).GetAwaiter().GetResult();
-            Assert.Throws<RFrameworkException>(() => component.SetManagedSaveKeyStore(keys));
-            Assert.IsFalse(keys.TryRead("SaveKey", out _));
-        }
-
-        [TestCase(false)]
-        [TestCase(true)]
-        public void UnreadableLocalStorageDoesNotCountAsAnEmptyInstall(bool replaceWithFile)
-        {
-            string saves = Path.Combine(root, "Saves");
-            Directory.Delete(saves);
-            if (replaceWithFile) File.WriteAllText(saves, "directory replaced by a file");
-            Assert.Catch<IOException>(() => component.SetManagedSaveKeyStore(keys));
-            Assert.IsFalse(keys.TryRead("SaveKey", out _));
-            Assert.IsNotEmpty(component.ManagedSaveKeyStoreError);
-        }
-
-        private sealed class UnreadableKeyStore : IKeyStore
-        {
-            public bool TryRead(string id, out byte[] key) => throw new RFrameworkException("Test key store cannot decrypt its persisted key.");
-            public void Write(string id, byte[] key) => Assert.Fail("不可解密的密钥仓不允许写入新密钥。");
-            public bool Delete(string id) => throw new NotSupportedException();
+            component.SetProjectSaveKey(ProjectSaveKeyProvider.GenerateFile());
+            SetField("defaultCompressionMode", StorageCompressionMode.GZip);
+            SetField("defaultVersion", 2);
+            SetField("createBackupByDefault", false);
+            var partial = new StorageOptions { Version = 2 };
+            StorageOptions copy = component.CreateDefaultOptions();
+            copy.ProtectionMode = StorageProtectionMode.None;
+            Assert.AreEqual(StorageProtectionMode.EncryptedAndAuthenticated, component.CreateDefaultOptions().ProtectionMode);
+            Assert.IsTrue(component.SaveAsync("slot", "first", partial).GetAwaiter().GetResult().Succeeded);
+            var loaded = component.LoadAsync<string>("slot").GetAwaiter().GetResult();
+            Assert.IsTrue(loaded.Succeeded, loaded.Message);
+            Assert.AreEqual("first", loaded.Data);
+            Assert.AreEqual(StorageProtectionMode.None, partial.ProtectionMode);
+            Assert.IsTrue(component.SaveAsync("slot", "second", partial).GetAwaiter().GetResult().Succeeded);
+            Assert.IsFalse(File.Exists(Path.Combine(root, "Saves", "slot.save.bak")));
+            var plain = new StorageOptions { ProtectionMode = StorageProtectionMode.None };
+            Assert.AreEqual(StorageExceptionReason.ProtectionModeMismatch,
+                component.LoadAsync<string>("slot", plain).GetAwaiter().GetResult().Reason);
+            Assert.IsTrue(component.SaveAutoAsync("first", partial).GetAwaiter().GetResult().Succeeded);
+            Assert.IsTrue(component.SaveAutoAsync("second", new StorageOptions { CreateBackup = true })
+                .GetAwaiter().GetResult().Succeeded);
+            Assert.AreEqual("first", component.LoadBackupAsync<string>(StorageSlotNames.AutoSave,
+                new StorageOptions { RecoverFromBackup = false }).GetAwaiter().GetResult().Data);
         }
 
         private sealed class TextSerializer : IStorageSerializer

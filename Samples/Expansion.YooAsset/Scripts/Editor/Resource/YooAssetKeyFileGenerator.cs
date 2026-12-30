@@ -1,9 +1,8 @@
 using System;
 using System.IO;
-using System.Security.Cryptography;
 using UnityEditor;
 using UnityEngine;
-using UnityRFramework.Runtime;
+using UnityRFramework.Editor;
 
 namespace UnityRFramework.Expansion.Editor
 {
@@ -63,19 +62,7 @@ namespace UnityRFramework.Expansion.Editor
                 return false;
             }
 
-            byte[] key = new byte[32];
-            byte[] offsetBytes = new byte[1];
-            using (RandomNumberGenerator random = RandomNumberGenerator.Create())
-            {
-                random.GetBytes(key);
-                random.GetBytes(offsetBytes);
-            }
-
-            Directory.CreateDirectory(Path.GetDirectoryName(assetPath));
-            File.WriteAllBytes(
-                assetPath,
-                ConfigKeyFile.Encode(key, offsetBytes[0]));
-            Array.Clear(key, 0, key.Length);
+            ProjectKeyFileWriter.WriteContentKey(assetPath, replace);
             AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
             Selection.activeObject = AssetDatabase.LoadAssetAtPath<TextAsset>(assetPath);
             Debug.Log($"YooAsset Bundle 密钥文件已生成：{assetPath}");

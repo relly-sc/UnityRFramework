@@ -1,12 +1,13 @@
 # UnityRFramework Editor Tools
 
-本目录提供零第三方依赖的通用 Unity Editor 工具。工具只在用户显式点击菜单后执行，
+本目录提供零第三方依赖的 Unity Editor 工具。工具只在用户显式点击菜单或按钮后执行，
 不会在编辑器启动、进入 Play Mode 或资源变化时自动修改工程。
 
 ## 工具列表
 
 | 工具 | 菜单 | 操作范围 |
 |---|---|---|
+| 存档密钥管理 | `UnityRFramework/存档工具/首次生成 SaveKey.bytes`、`UnityRFramework/存档工具/更换 SaveKey.bytes` | 仅操作项目存档密钥。更换前确认并在工程外备份旧密钥，不迁移存档。普通升级复用原文件 |
 | 子物体自然排序 | `GameObject/UnityRFramework/子物体排序` | 所选对象的直接子节点，支持 Undo |
 | 批量重命名 | `Assets/UnityRFramework/批量重命名`、`GameObject/UnityRFramework/批量重命名` | 当前选择的主资源或场景 GameObject；支持首尾字符删除、查找替换、模板、前后缀和序号，可批量或逐项执行 |
 | Missing Script 清理 | `Assets/UnityRFramework/Missing Script 清理`、`GameObject/UnityRFramework/Missing Script 清理` | 当前选择的场景层级、Prefab 或文件夹中的 Prefab |

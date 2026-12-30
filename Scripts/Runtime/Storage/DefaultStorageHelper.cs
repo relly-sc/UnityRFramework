@@ -16,6 +16,7 @@ namespace UnityRFramework.Runtime
         private const string BackupExtension = ".bak";
         private const string PreviousBackupExtension = ".bak.previous";
         private const string TemporaryExtension = ".tmp";
+        private const string RollbackExtension = ".rollback";
 
         private string rootDirectory;
 
@@ -29,15 +30,13 @@ namespace UnityRFramework.Runtime
 
             rootDirectory = Path.GetFullPath(value);
             Directory.CreateDirectory(rootDirectory);
-        }
-
-        internal bool HasStorageFiles()
-        {
-            if (string.IsNullOrEmpty(rootDirectory))
-                throw new RFrameworkException("Storage helper is not initialized.");
-            // 使用 Helper 的真实目录；无法读取目录时必须失败，不能当作空目录。
-            foreach (string file in Directory.EnumerateFiles(rootDirectory, "*.save*")) return true;
-            return false;
+            // 兼容旧的两次移动及不支持 Replace 的平台。只恢复已提交过的主档，不提升临时文件。
+            foreach (string rollback in Directory.GetFiles(rootDirectory, "*" + SaveExtension + RollbackExtension))
+            {
+                string target = rollback.Substring(0, rollback.Length - RollbackExtension.Length);
+                if (!File.Exists(target)) File.Move(rollback, target);
+                else TryCleanAfterCommit(rollback);
+            }
         }
 
         /// <inheritdoc />
@@ -103,6 +102,7 @@ namespace UnityRFramework.Runtime
         {
             ct.ThrowIfCancellationRequested();
             string target = GetPath(slotName);
+            DeleteIfExists(target + RollbackExtension);
             DeleteIfExists(target);
             DeleteIfExists(target + BackupExtension);
             DeleteIfExists(target + PreviousBackupExtension);
@@ -127,18 +127,33 @@ namespace UnityRFramework.Runtime
                 return Task.FromResult<IReadOnlyList<StorageSlotInfo>>(result);
             }
 
-            string[] files = Directory.GetFiles(rootDirectory, "*" + SaveExtension);
-            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
-            foreach (string path in files)
+            // 主档优先；备份轮换中断时也只列举一次，临时文件不构成槽位。
+            foreach (string path in Directory.EnumerateFiles(rootDirectory, "*" + SaveExtension + "*"))
             {
                 ct.ThrowIfCancellationRequested();
+                bool hasPrimary = path.EndsWith(SaveExtension, StringComparison.Ordinal);
+                string target = path;
+                if (!hasPrimary)
+                {
+                    if (path.EndsWith(SaveExtension + BackupExtension, StringComparison.Ordinal))
+                        target = path.Substring(0, path.Length - BackupExtension.Length);
+                    else if (path.EndsWith(SaveExtension + PreviousBackupExtension, StringComparison.Ordinal))
+                        target = path.Substring(0, path.Length - PreviousBackupExtension.Length);
+                    else
+                        continue;
+                    if (File.Exists(target) || path != GetReadableBackup(target)) continue;
+                }
+
                 FileInfo info = new FileInfo(path);
+                if (!info.Exists) continue;
                 result.Add(new StorageSlotInfo(
-                    Path.GetFileNameWithoutExtension(path),
+                    Path.GetFileNameWithoutExtension(target),
                     info.Length,
                     info.LastWriteTimeUtc,
-                    File.Exists(GetReadableBackup(path))));
+                    !hasPrimary || File.Exists(GetReadableBackup(target)),
+                    hasPrimary));
             }
+            result.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.SlotName, b.SlotName));
             return Task.FromResult<IReadOnlyList<StorageSlotInfo>>(result);
         }
 
@@ -171,25 +186,21 @@ namespace UnityRFramework.Runtime
                 }
 
                 // 新主档与备份都已提交，清理失败留给下次轮换，不能误报本次保存失败。
-                try { DeleteIfExists(previous); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+                TryCleanAfterCommit(previous);
                 return;
             }
 
-            string rollback = target + ".rollback";
+            string rollback = target + RollbackExtension;
             DeleteIfExists(rollback);
-            File.Move(target, rollback);
-            try
-            {
-                File.Move(temporary, target);
-                DeleteIfExists(rollback);
-            }
-            catch
-            {
-                if (!File.Exists(target) && File.Exists(rollback)) File.Move(rollback, target);
-                throw;
-            }
+            ReplaceWithBackup(temporary, target, rollback);
+            TryCleanAfterCommit(rollback);
+        }
+
+        private static void TryCleanAfterCommit(string path)
+        {
+            try { DeleteIfExists(path); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         private static void ReplaceWithBackup(string temporary, string target, string backup)

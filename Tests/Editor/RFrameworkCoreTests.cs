@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using NUnit.Framework;
 using RFramework;
+using UnityRFramework.Runtime;
 
 namespace UnityRFramework.Editor.Tests
 {
@@ -9,6 +10,53 @@ namespace UnityRFramework.Editor.Tests
     /// </summary>
     public sealed class RFrameworkCoreTests
     {
+        private sealed class State : FsmStateBase
+        {
+            public int ShutdownCount { get; private set; }
+            public override void OnDestroy() => ShutdownCount++;
+        }
+
+        [Test]
+        public void PublicComponentsCheckEventsAndDestroyOnlyOwnedFsms()
+        {
+            var owner = new UnityEngine.GameObject("ComponentApiTest");
+            owner.SetActive(false);
+            try
+            {
+                const System.Reflection.BindingFlags flags =
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var events = owner.AddComponent<EventComponent>();
+                typeof(EventComponent).GetField("eventModule", flags).SetValue(events, RFrameworkModuleHost.Get<IEventModule>());
+                System.Action<int> handler = _ => { };
+                events.Subscribe(handler);
+                Assert.IsTrue(events.Check(handler));
+                events.Unsubscribe(handler);
+                Assert.IsFalse(events.Check(handler));
+
+                var module = RFrameworkModuleHost.Get<IFsmModule>();
+                var component = owner.AddComponent<FsmComponent>();
+                typeof(FsmComponent).GetField("fsmModule", flags).SetValue(component, module);
+                var other = new State();
+                var first = new State();
+                var second = new State();
+                module.CreateFsm(this, other);
+                component.CreateFsm(this, first);
+                RFrameworkModuleHost.Tick(0f, 0f);
+                component.CreateFsm(this, second);
+                component.DestroyAllFsms();
+                component.DestroyAllFsms();
+                RFrameworkModuleHost.Tick(0f, 0f);
+                Assert.AreEqual(1, component.FsmCount);
+                Assert.AreEqual(0, other.ShutdownCount);
+                Assert.AreEqual(1, first.ShutdownCount);
+                Assert.AreEqual(1, second.ShutdownCount);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(owner);
+            }
+        }
+
         [TearDown]
         public void TearDown()
         {

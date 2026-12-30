@@ -44,6 +44,10 @@ Samples/Sample.Security/          ← 基础数值保护验收示例
 Samples/Sample.Utilities/         ← 场景、UI、显示与输入、消息、平台和只读字段工具
 Samples/Sample.UI/                ← 核心 UI Module 验收示例
 Samples/Expansion.UI/             ← UGUI 通用组件与编辑器工具
+Samples/Expansion.ColorPicker/    ← HSV 调色板
+Samples/Expansion.SoftKeyboard/   ← 屏幕软键盘
+Samples/Expansion.VideoPlayer/    ← 视频播放器
+Samples/Expansion.Carousel/       ← 循环分页轮播
 Samples/Expansion.UI.Demo/        ← UI 扩展功能 Demo 与验收场景
 Samples/Expansion.YooAsset/       ← YooAsset 资源辅助器桥接实现
 Samples/Expansion.YooAsset.Demo/  ← YooAsset 资源热更 Demo 与专项验收
@@ -78,6 +82,7 @@ Sample 手写脚本同样遵循框架注释规范：全部注释使用中文，�
 - `Fsm` 与 `Procedure` 的生命周期均为同步 `void` 回调。需要网络、资源或场景 I/O 时，在状态内启动 `Task`，在 `OnUpdate` 中确认任务完成且当前状态仍是自身后，再调用同步切换 API。
 - FSM 生命周期回调抛出异常后，该 FSM 会停止更新并拒绝新的切换；框架不会猜测如何回滚业务副作用。
 - 每一次成功的 `Resource.LoadAssetAsync` / `LoadAssetSync` 都必须对应一次 `UnloadAsset`。若同一对象可能由多个路径或类型加载，使用 `UnloadAsset<T>(location)` 精确归还；旧对象参数重载遇到歧义会抛异常。框架打开的 UI 和显示的 Entity 已自行归还其资源引用，业务层直接加载的资源仍由业务层归还。
+- 缓存默认保留完整地址和资源类型，同名 JSON 与二进制文件不会混用。只有辅助器确认两个地址等价时才实现 `IResourceLocationNormalizer`。默认 Resources 仍忽略扩展名，不能用扩展名区分同路径资源。
 - `LoadAssetSync` 不会与相同资源的在途异步加载并行执行；此时应改为等待 `LoadAssetAsync`。`Scene.LoadSceneAsync` 的取消令牌只在操作开始前有效，底层场景加载一旦开始不承诺中途取消或回滚；`Single` 成功后只保留新场景账本。
 - `Event.FireAsync` 可跨线程入队、主线程分发；一个事件处理器异常不会丢弃同帧其余排队事件。框架内部生命周期通知使用 `FireSafely`，订阅者异常包装为 `RFrameworkException` 后经 `IEventModule.OnError` 交给 Runtime 记录，不会回滚已经成功的模块操作。
 - Entity 的加载编号从请求开始即被占用，`HideEntity` 可取消仍在加载的请求。生命周期回调失败时模块会先清理实体索引、分组和实例所有权再抛出异常；父子附加禁止形成环，一个实体更新失败不会阻断同组其他实体本帧更新。
@@ -105,7 +110,7 @@ Sample 手写脚本同样遵循框架注释规范：全部注释使用中文，�
 **Samples（可选）**：安装核心包后，打开 `UnityRFramework → 安装扩展与示例`，在窗口中
 点击“安装 Samples”。工具从官方 Samples 仓库的 `{Samples 版本}` Tag 安装核心清单推荐的
 独立包，不跟随最新 `main`。核心与 Samples 独立管理版本，核心更新不代表必须重新导入示例。
-Samples `2.0.1` 的最低核心版本是 `2.0.0`，发布后对应安装地址为 `https://github.com/relly-sc/UnityRFramework-Samples.git#2.0.1`。
+Samples `3.0.0` 的最低核心版本是 `3.0.0`，安装地址为 `https://github.com/relly-sc/UnityRFramework-Samples.git#3.0.0`。
 安装完成后在同一窗口选择需要的功能，点击“安装并导入”。
 工具会先安装固定版本的 UPM 插件，再按依赖顺序导入所需扩展和 Demo；不会默认安装全部插件。
 首次安装需能访问 GitHub，并在本机安装可供 Unity 使用的 Git。仅用核心时不需要 Samples。
@@ -116,7 +121,7 @@ Samples `2.0.1` 的最低核心版本是 `2.0.0`，发布后对应安装地址�
 插件版本随框架发布清单维护，不因第三方发布新版而自动升级。已安装插件只比较包版本号，
 版本一致即复用，不要求 Git 引用、分支或下载站点一致，支持自行使用 Gitee 镜像安装。
 版本不同时，安装前显示变更并确认；本地或嵌入式插件版本不匹配时停止，不删除用户源码。
-更新框架后可用“同步并重新导入”同步插件与已导入代码；覆盖前请备份导入目录中的业务改动。
+“同步并重新导入”只重新导入明确选中的条目，跳过已导入的同版依赖，补齐缺失依赖。旧版依赖会单独列出，拒绝更新会取消本次安装。Unity 覆盖导入可能删除旧目录，请先备份业务改动。
 普通“安装并导入”会跳过当前版本已导入的目录，不覆盖用户修改，也不会复制第二份旧版脚本。
 
 窗口会扫描 `Assets/Samples/UnityRFramework Samples/{版本}/{示例名}`，显示实际已导入的版本：
@@ -126,7 +131,7 @@ Samples `2.0.1` 的最低核心版本是 `2.0.0`，发布后对应安装地址�
 
 UPM 以外的准备工作仍需按插件要求完成：R3 本体及 .NET 依赖通过 NuGetForUnity 安装，
 Obfuz 先生成加密虚拟机与密钥，HybridCLR 通过 Installer 初始化本机原生环境。
-安装器会阻止缺少 R3 本体或 Obfuz 生成类型时导入会报错的代码。
+安装器在安装 R3.Unity 前检查 R3 本体、Microsoft.Bcl.TimeProvider 和 Microsoft.Bcl.AsyncInterfaces，并在导入 Obfuz 扩展前检查生成类型。
 直接使用 Package Manager 原生的 Samples → Import 不经过框架依赖检查，需自行准备依赖。
 
 **从 1.x 升级到 2.0**
@@ -154,7 +159,8 @@ Obfuz 先生成加密虚拟机与密钥，HybridCLR 通过 Installer 初始化�
 - `Expansion.ExcelDataReader`：ExcelDataReader 配置表导出工具，支持从 XLSX/XLS
   生成 Config 与 Localization 数据；已内置 EditorOnly 依赖 DLL，无需手动安装。
 - `Sample.UI`：只验收框架核心 UI Module，不依赖 Expansion 或第三方插件；详见其 README。
-- `Expansion.UI`：可选 UGUI 通用组件和编辑器工具，不含验收场景；需要验收时同时导入
+- `Expansion.ColorPicker`（调色板）、`Expansion.SoftKeyboard`（屏幕软键盘）、`Expansion.VideoPlayer`（视频播放器）、`Expansion.Carousel`（循环分页轮播）分别独立导入。在 Canvas 或其子物体上右键选择 `UnityRFramework` 下的对应名称，生成可编辑布局。场景需有 EventSystem。无需安装其他扩展。
+- `Expansion.UI`：可选 UGUI 通用组件（含指针跟随提示 `PointerTooltip`）和编辑器工具，不含验收场景；需要验收时同时导入
   `Expansion.UI.Demo`。
 - `Expansion.UI.Demo`：验收 `Expansion.UI` 的自动绑定、Prefab 检查、SpriteAtlas、Safe Area、
   模态弹窗、Toast、虚拟列表和红点树，不依赖 YooAsset、HybridCLR 或其他第三方插件。
@@ -206,8 +212,10 @@ Obfuz 先生成加密虚拟机与密钥，HybridCLR 通过 Installer 初始化�
 ### Flavor 与 Recipe
 
 Config 步骤的配置资产可分别启用“导出 Config”和“导出 Localization”，默认两者开启。
-只有 Excel 配置表、没有多语言表的项目：Config 导出工具选 Excel，关闭“导出 Localization”，
+只有 Excel 配置表、没有多语言表的项目：在 Config 构建配置中将配置导出工具（Config Export Tool，译名，`ExportTool`）选为 Excel，关闭“导出 Localization（CSV）”（Export Localization，译名，`ExportLocalization`），
 填写 Config 源目录、生成代码目录、输出目录和保护模式即可；关闭的部分不检查源目录，也不修改旧产物。
+Excel 和 CSV 使用相同的配置多表合并和保护设置。构建步骤的本地化输入仍为 CSV。配置加密不保护同时生成的明文 JSON；泄漏检查发现明文可能随包分发时仅提醒，不删除配置或本地化 JSON。
+默认加密存档在预检时检查已加载的目标场景，在构建 Player 时复核实际处理的场景。若提示存档密钥缺失或无效，已有项目应恢复原密钥，不要用新密钥覆盖或绕过检查。
 普通 Player 混淆仅需启用 `obfuz`；有 HybridCLR 热更时再导入联合扩展并启用 `hybridclr`。
 
 Flavor 只表示构建用途，并提供一组可显式应用的调试参数建议，不会自动切换 Mono/IL2CPP：
@@ -266,7 +274,6 @@ Player 后才会按 Profile 设置递增 Build Number。
 | **Config** | 配置表管理与查询，默认 JSON + 内置 URFC 二进制，可扩展自定义格式 | `GameEntry.Config` |
 | **Setting** | 少量应用设置和简单键值，默认使用 Unity PlayerPrefs | `GameEntry.Setting` |
 | **Storage** | 多槽位存档、原子写入、备份恢复、版本迁移、可选压缩和加密认证 | `GameEntry.Storage` |
-| **Advertisement** | 统一广告调用接口，默认空实现，平台 SDK 由项目通过 Helper 接入 | `GameEntry.Advertisement` |
 | **Fsm** | 同步通用有限状态机，泛型 Owner，生命周期异常后停止运行 | `GameEntry.Fsm` |
 | **Procedure** | 同步游戏流程 FSM，Blackboard 跨状态共享数据 | `GameEntry.Procedure` |
 | **Entity** | 游戏实体生命周期，实体组自管实例缓存，父子附加 | `GameEntry.Entity` |
@@ -516,7 +523,7 @@ var data = await GameEntry.WebRequest.GetAsync(url, ct: cts.Token);
 ```
 
 核心只提供 `DefaultWebRequestHelper`：基于 `UnityWebRequest + Coroutine`，普通响应保存在
-内存。`GameEntry.WebRequest.DownloadFileAsync` 是一次性流式文件下载，直接写目标路径，失败或取消时删除未完成文件；
+内存。`GameEntry.WebRequest.DownloadFileAsync` 是一次性流式文件下载，先写同目录临时文件，成功后才替换目标文件，失败或取消仅清理本次临时文件；
 `DownloadFileRangeAsync` 是供 Download 模块和自定义下载器使用的底层 Range 写入接口，会返回 HTTP 状态与响应头。
 它不负责 JSON 对象序列化、登录态、签名或业务重试；这些由调用方或项目封装处理。
 依赖 UniTask 的实现属于 Expansion，见 `Samples/Expansion.UniTask/`。
@@ -745,9 +752,11 @@ PlayerPrefs 不加密，不要存密码、令牌或大量业务数据；这些�
 自动存档通过 `GameEntry.Storage.SaveAutoAsync(data)` 写入。手动保存会拒绝 `auto`、`Auto` 等所有大小写变体。
 同名槽位的大小写变体共用读写锁。不同平台对文件名大小写的处理不同，建议读写始终使用相同拼写。
 开启备份后，替换主档失败时会保留上一份备份。若轮换中途中断，读取备份时也会检查 `.save.bak.previous`。
+关闭备份时，若平台的文件替换被中断，默认辅助器初始化时只在主档缺失时恢复 `.save.rollback`；已有主档优先，不会把 `.tmp` 作为进度。
 
 `StorageComponent` 默认使用 JSON 存档，提供多槽位、原子写入、上一版本备份、损坏后备份读取、
-GZip 压缩和可选的加密认证。未传入 `StorageOptions` 时使用 Inspector 中的默认设置：
+GZip 压缩和可选的加密认证。未指定的选项继承组件面板默认值。传入 `new StorageOptions { Version = 2 }` 只覆盖版本；
+显式指定不加密或关闭备份仍会生效。`CreateDefaultOptions()` 可取得当前默认值的独立副本：
 
 ```csharp
 StorageResult saved = await GameEntry.Storage.SaveAsync("slot-1", playerData);
@@ -778,26 +787,32 @@ StorageLoadResult<PlayerData> backup =
 后者包括版本过新、缺少迁移器和迁移异常，较新版本会在反序列化前被拒绝。
 这些情况应停止并保留文件，不要因加载失败就覆盖存档。
 若需要先由业务层决定是否回退，显式设置 `StorageOptions.RecoverFromBackup = false`；
-显式传 options 时应同时填入项目实际使用的版本、保护、压缩等选项，而不是依赖 Inspector 默认值合并。
+其余未指定选项仍继承组件默认值。新旧 DTO 结构不兼容时，可实现 `IStorageLegacyReader<T>`，
+先用 `DeserializeLegacy` 读取旧结构再由 `Migrate` 转换。相同版本不运行迁移，仍须校验业务数据。
 
-需要存档加密时，在框架入口 Prefab 的 `StorageComponent` 中将“默认数据保护”设为
-“加密并认证”，并保持“自动管理安装级密钥”启用。框架会为每次安装生成独立 `SaveKey`；
-Windows、Android、iOS、macOS 可按需导入对应 `Expansion.Security.*`，分别使用 DPAPI、
-Android Keystore 或 Keychain。卸载重装、清除应用数据或密钥丢失后，旧存档可能无法读取；
-跨设备同步应由项目自行设计账号和密钥迁移方案。
+`ExistsAsync` 只检查主档。使用 `GetSlotsAsync` 可以发现仅剩备份的槽位，
+通过 `HasPrimary`、`HasBackup` 判断两份文件是否存在。自动从备份恢复后，
+同一模块中该槽位的下一次成功保存会保留有效备份，不会用坏主档替换它。
+显式读取备份不改变轮换策略；业务确认采用该备份时，可在下一次保存显式设置 `CreateBackup = false`。
 
-自动管理安装级密钥时，只有确认默认本地存档目录没有存档文件，才会首次创建缺失密钥。
-目录已有主档、备份或临时/回滚文件时，缺失或不可读取的密钥不会被重建。查看
-`ManagedSaveKeyStoreError` 获取初始化错误；未解决错误前，组件保存入口会抛出
-`RFrameworkException` 拦截写入，即使此次保存选项改为不加密也不会绕过。恢复原密钥后
-重新初始化，或由项目显式 `SetDataProtector` 接入已确定的密钥策略；框架不删除存档来自行恢复。
-该检查也覆盖明文存档，已有明文档首次启用加密需显式迁移；轮换应在原密钥可用时调用
-`ManagedSaveKeyProvider.RotateKey`，再切换 KeyId，不将缺失的新 KeyId 当作轮换指令。
+#### 项目存档加密
 
-安装级 SaveKey、Windows 当前用户 DPAPI 和设备 Keychain 不属于云存档密钥协议。
-仅同步密文及本机密钥文件，不能保证跨设备、不同 Windows 用户或重装后可恢复。
-账号级密钥来源可使用现有 `IKeyProvider` / `SetDataProtector` 接入；账号身份、离线缓存、
-可恢复根材料、冲突和轮换应由产品方案决定，并分别验证。Config/YooAsset 内容密钥不能直接替代存档密钥。
+1. 在框架入口预制体的存档组件（Storage Component，`StorageComponent`）中，将“默认数据保护”（Default Data Protection，译名，`defaultProtectionMode`）从“不加密”（None，`StorageProtectionMode.None`）切换为“项目级加密”（Project-level Encryption，译名，`StorageProtectionMode.EncryptedAndAuthenticated`）。
+2. 新项目在组件面板或顶部菜单 `UnityRFramework/存档工具` 中点击“首次生成 SaveKey.bytes”。固定文件为 `Assets/Resources/UnityRFramework/SaveKey.bytes`，运行时自动读取，不填路径或密钥编号。已有项目从安全备份恢复原文件，不要重新生成。
+3. 存档、配置和资源包分别使用独立的随机密钥。换机开发、升级和各平台构建均沿用项目原件，勿提交或记录密钥。密钥随包分发，只防普通查看和修改，不绑定设备，不等于账号隔离、云同步或专业防破解。
+
+**更换密钥**：普通升级无需更换。确需换钥且要保留进度时，先用原密钥迁出旧档。退出播放模式，在存档组件面板或
+`UnityRFramework/存档工具` 中点击“更换 SaveKey.bytes”。确认后选择工程外的新文件备份旧密钥；
+取消、备份失败或校验失败均不会替换原密钥。换钥后请另行保管新密钥并重新构建 Player。
+**工具只备份密钥，不迁移存档。新密钥无法直接读取旧密钥加密的主档和备份。**
+
+项目密钥缺失或损坏时，查看存档密钥错误（Save Key Error，`StorageComponent.SaveKeyError`）。初始化失败后，组件手动和自动保存均抛出
+`RFrameworkException`，显式明文也不能绕过。恢复原密钥后重新初始化。格式正确但内容不同的密钥会导致旧档认证失败；
+读档失败时保留原件，业务不得自动新建或覆盖进度。
+
+**从 2.x 升级**：项目密钥不能解密旧安装级密文。升级前必须用旧程序、原设备和原密钥读出主档与备份，
+完成业务校验后安全迁出，保留原件。新版将迁出数据写入新槽位并验证后再切换。启用加密也不会自动转换明文存档。
+旧版平台密钥扩展和广告组件的清理顺序见 [变更日志](CHANGELOG.md)。
 
 `ProtectedInt`、`ProtectedLong`、`ProtectedFloat` 和 `ProtectedBool` 可用于提高 Cheat Engine
 常规明文扫描和简单内存修改的成本。读取时发现内部校验不一致会返回默认值，并通过 Event 模块
@@ -807,14 +822,6 @@ Android Keystore 或 Keychain。卸载重装、清除应用数据或密钥丢失
 Config、Storage、YooAsset Bundle 加密和 Obfuz 均为可选能力，默认不启用且使用不同密钥。
 Windows、Android、macOS、iOS 已完成纯核心 Config、`YooAsset + Config` 以及
 `YooAsset + Config + Obfuz` 的 Player 构建和运行验收。
-
-### Advertisement
-
-通过 `GameEntry.Advertisement` 获取广告组件，使用 `Load`、`IsReady`、`Show` 和 `Hide`
-操作广告位。核心支持 Banner、Interstitial 和 Rewarded 类型；默认的
-`DefaultAdvertisementHelper` 不展示广告，`Show` 返回 `false` 并回调 `NotSupported`。
-真实广告平台需由项目实现 `AdvertisementHelperBase` 并安装、初始化对应 Helper。
-激励奖励应在 `AdvertisementResult.Rewarded` 回调中发放，不能根据 `Show` 的返回值发奖。
 
 ### Fsm
 
@@ -952,22 +959,33 @@ Bottom、HUD、Panel、Popup、System、Top 六个普通层级。普通 UI Prefa
 父节点、生命周期和逻辑窗口栈，不修改该 Prefab 的 Render Mode、Camera、CanvasScaler、
 Sorting Layer、Order in Layer 或 GraphicRaycaster；独立 Canvas 之间的实际渲染顺序由项目
 自行配置。场景 UI 如需跨场景保留，应放在框架的普通或独立 Canvas 层级下再登记。
-UGUI 交互还需要场景中存在一个有效的 `EventSystem` 和与项目输入方案匹配的 Input Module；
-框架不自动选择旧输入系统或新输入系统的实现，项目中应避免同时存在多个 EventSystem。
+UGUI 业务场景由项目配置一个有效的事件系统（Event System，`EventSystem`）及匹配的输入模块。
+输入动作、按键绑定和界面与游戏之间的切换由项目管理，不存在 `GameEntry.Input`。
+只使用旧输入或同时启用两套输入时，框架的调试快捷键与示例工具沿用旧接口，避免重复响应。
+仅启用新版输入时，需要项目安装 Unity Input System；调试快捷键直接读取键盘。
+这不改变 Unity 对运行时 IMGUI 鼠标和触摸事件的限制。
+
+官方示例生成器按当前后端创建事件系统。仓库内预制的示例场景保留旧输入模块，
+仅新版输入时，在重载场景进入播放、构建 Player 或资源包时，将官方场景副本中的默认
+`StandaloneInputModule` 换成 `InputSystemUIInputModule`，不保存场景或修改项目设置。
+跳过场景重载、复制为新场景或自定义输入模块时，请自行核对输入方案。
 
 ### Audio
 
 ```csharp
 // BGM
-GameEntry.Audio.PlayBgm("Audio/bgm_main.mp3");
+GameEntry.Audio.PlayBgm("Audio/bgm_main");
 GameEntry.Audio.PauseBgm();
+GameEntry.Audio.ResumeBgm();
 GameEntry.Audio.StopBgm();
 
 // 音效
-GameEntry.Audio.PlaySfx("Audio/sfx_click.mp3");
+GameEntry.Audio.PlaySfx("Audio/sfx_click");
+GameEntry.Audio.StopAllSfx();
 
 // UI 音效
-GameEntry.Audio.PlayUI("Audio/ui_confirm.mp3");
+GameEntry.Audio.PlayUI("Audio/ui_confirm");
+GameEntry.Audio.StopAll(); // 背景音乐、普通音效和 UI 音效
 
 // 音量控制
 GameEntry.Audio.BgmVolume = 0.8f;
@@ -975,6 +993,8 @@ GameEntry.Audio.SfxVolume = 1f;
 
 // AudioSource 池自动管理，无需手动创建/销毁
 ```
+
+以上为 Resources 路径示例，各控制方法按需调用。默认辅助器在音乐自然结束时清空路径，暂停不算完成；全局静音（Mute，译名，`Muted`）也作用于已播放的音效和 UI。自定义辅助器可选实现 `IAudioPlaybackControl`，以支持结束通知、音效静音和 UI 停止。
 
 核心只提供 `DefaultAudioHelper`：一个 BGM AudioSource、一个 UI AudioSource 和最多 16 个
 并发 SFX AudioSource，负责播放、淡入淡出和完成回调。AudioClip 始终由 ResourceModule
@@ -986,6 +1006,10 @@ LocalFile 在 Android/WebGL 或文件音频场景应使用 `PlayBgmAsync/PlaySfx
 分类音量会限制在 0~1，NaN 会被拒绝。
 
 ### Network
+
+首次访问默认通道（Default Channel，译名，`GameEntry.Network.DefaultChannel`）才创建通道和辅助器。只读检查请使用已有默认通道（Existing Default Channel，译名，`ExistingDefaultChannel`）。具名通道须各自通过 `SetHelper` 绑定独立辅助器。
+
+网络组件（Network Component，`NetworkComponent`）的设置（Settings）分组中，新预制体的心跳间隔（Heartbeat Interval，`heartbeatInterval`）为 0 秒，自动重连（Auto Reconnect，`autoReconnect`）关闭。旧预制体保留已保存的值。内置心跳发送编号为 0 的空消息，服务端支持时才在连接前启用。自定义 `NetworkHelperBase` 子类升级时用 `Poll()` 代替 `Update()`，不要自行重复轮询。
 
 > **使用限制**：内置 `TcpNetworkHelper`、`UdpNetworkHelper` 和
 > `WebSocketNetworkHelper` 是基础参考实现，尚未经过严格生产验证。它们不能替代
@@ -1001,17 +1025,18 @@ channel.Send(1001, data);
 
 // 多服务器
 var login = GameEntry.Network.CreateChannel("Login");
+login.SetHelper(gameObject.AddComponent<TcpNetworkHelper>());
+// 仅在服务端支持内置心跳时启用，须在连接前设置。
+login.HeartbeatInterval = 10f;
+login.AutoReconnect = true;
+login.ReconnectInterval = 3f;
 login.RegisterHandler(1001, OnLoginResponse);
 await login.ConnectAsync("127.0.0.1", 9001);
 
 var chat = GameEntry.Network.CreateChannel("Chat");
+chat.SetHelper(gameObject.AddComponent<TcpNetworkHelper>());
 await chat.ConnectAsync("127.0.0.1", 9002);
 chat.Send(2001, msgBytes);
-
-// 心跳和重连
-login.HeartbeatInterval = 10f;
-login.AutoReconnect = true;
-login.ReconnectInterval = 3f;
 
 // 事件（带通道名）
 GameEntry.Event.Subscribe<NetworkConnectedEvent>(e =>

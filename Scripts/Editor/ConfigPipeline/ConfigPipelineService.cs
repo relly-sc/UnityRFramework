@@ -228,6 +228,23 @@ namespace UnityRFramework.Editor
                 ConfigProtectionExporter.Create(options, keyProvider);
             ConfigPipelineReport report = new ConfigPipelineReport();
             List<ConfigTableSchema> configs = ParseConfigSchemas(options, report);
+            return WriteConfigTables(options, configs, report, protection);
+        }
+
+        /// <summary>按与 CSV 相同的输出、合表和保护规则导出扩展解析的配置表。</summary>
+        public static ConfigPipelineReport ExportConfigTables(
+            ConfigPipelineOptions options, IReadOnlyList<ConfigTableSchema> configs)
+        {
+            ValidateOptions(options, true, false);
+            if (configs == null || configs.Count == 0)
+                throw new RFrameworkException("没有可导出的配置表。");
+            return WriteConfigTables(options, configs, new ConfigPipelineReport(),
+                ConfigProtectionExporter.Create(options, null));
+        }
+
+        private static ConfigPipelineReport WriteConfigTables(ConfigPipelineOptions options,
+            IReadOnlyList<ConfigTableSchema> configs, ConfigPipelineReport report, ConfigProtectionExporter protection)
+        {
             if (ExportConfigs(options, configs, report, protection))
             {
                 AssetDatabase.Refresh();
@@ -493,6 +510,12 @@ namespace UnityRFramework.Editor
             HashSet<string> codeFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             HashSet<string> jsonFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             HashSet<string> binaryFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (options.ExportConfigBundle)
+            {
+                string bundle = ValidateBundleName(options.ConfigBundleName);
+                if (configs.Any(schema => string.Equals(schema.SegmentName, bundle, StringComparison.OrdinalIgnoreCase)))
+                    throw new RFrameworkException($"合表文件名与单表重名：{bundle}。");
+            }
             bool changed = false;
             HashSet<string> generatedTypes =
                 new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -743,7 +766,9 @@ namespace UnityRFramework.Editor
                 for (int i = 0; i < previous.Length; i++)
                 {
                     string relative = previous[i].Trim();
-                    if (string.IsNullOrEmpty(relative) || currentFiles.Contains(relative))
+                    // Release 或表源切换都不应清理开发期 JSON 与本地化文本。
+                    if (string.IsNullOrEmpty(relative) || currentFiles.Contains(relative)
+                        || relative.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }

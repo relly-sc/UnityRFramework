@@ -263,11 +263,14 @@ namespace UnityRFramework.Editor.Tests
                     configuration,
                     "Assets/Samples/UnityRFramework/1.2.0/"
                     + "Expansion.HybridCLR.Demo/GameAssets/HotUpdate");
-                MethodInfo migrate = step.ConfigurationType.GetMethod(
-                    "TryMigrateOfficialDemoPath",
-                    BindingFlags.Instance | BindingFlags.NonPublic);
-
-                Assert.That(migrate.Invoke(configuration, null), Is.True);
+                Assert.IsNull(step.ConfigurationType.GetMethod("TryMigrateOfficialDemoPath",
+                    BindingFlags.Instance | BindingFlags.NonPublic));
+                Type builder = AppDomain.CurrentDomain.GetAssemblies()
+                    .Select(assembly => assembly.GetType("UnityRFramework.Editor.ExpansionHybridCLRDemoBuilder"))
+                    .Single(type => type != null);
+                MethodInfo migrate = builder.GetMethod("TryMigrateOfficialDemoPath",
+                    BindingFlags.Static | BindingFlags.NonPublic);
+                Assert.That(migrate.Invoke(null, new object[] { configuration }), Is.True);
                 string migratedPath = (string)outputRoot.GetValue(configuration);
                 Assert.That(
                     AssetDatabase.IsValidFolder(migratedPath),
@@ -371,7 +374,9 @@ namespace UnityRFramework.Editor.Tests
                 configuration.Options.LocalizationSourceDirectory = string.Empty;
                 configuration.Options.LocalizationOutputDirectory = root + "/Localization";
                 configuration.Options.ConfigOutputDirectory = root + "/Config";
-                configuration.Options.GeneratedCodeDirectory = root + "/Generated";
+                // 验证真实代码产物，但不让导入临时脚本触发下一组构建测试期间的编译。
+                configuration.Options.GeneratedCodeDirectory = root + "/Generated~";
+                configuration.Options.ConfigBundleName = "TestMerged";
                 configuration.Options.GeneratedNamespace = "BuildTests";
                 profile.Steps.Add(new BuildStepSettings { StepId = "config", Enabled = true, Configuration = configuration });
                 var context = BuildPipelineContext.Create(profile, new Dictionary<string, IBuildPipelineStep>(), default);
@@ -382,6 +387,9 @@ namespace UnityRFramework.Editor.Tests
                 var result = step.Execute(context);
                 Assert.That(result.Status, Is.EqualTo(BuildStepStatus.Succeeded), result.Message);
                 Assert.That(Directory.GetFiles(root + "/Config/Binary", "*.bytes"), Is.Not.Empty);
+                Assert.IsTrue(File.Exists(root + "/Config/Binary/TestMerged.bytes"));
+                Assert.IsTrue(File.Exists(root + "/Config/Json/TestMerged.json"));
+                Assert.IsNotEmpty(Directory.GetFiles(root + "/Generated~", "*.cs"));
                 Assert.That(File.ReadAllText(sentinel), Is.EqualTo("user-owned"));
                 CollectionAssert.AreEqual(new[] { sentinel }, Directory.GetFiles(root + "/Localization")
                     .Where(path => !path.EndsWith(".meta", StringComparison.Ordinal)).Select(path => path.Replace('\\', '/')));

@@ -3,7 +3,7 @@ using System.IO;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.EventSystems;
+using UnityRFramework.Editor;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using UnityRFramework.Runtime;
@@ -59,7 +59,7 @@ namespace UnityRFramework.Expansion.R3Demo.Editor
                 Camera camera = cameraObject.GetComponent<Camera>();
                 camera.clearFlags = CameraClearFlags.SolidColor;
                 camera.backgroundColor = new Color(0.94f, 0.95f, 0.96f);
-                new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
+                SampleSceneAssets.CreateEventSystem();
 
                 GameObject canvasObject = new GameObject("R3 示例", typeof(RectTransform), typeof(Canvas),
                     typeof(CanvasScaler), typeof(GraphicRaycaster));

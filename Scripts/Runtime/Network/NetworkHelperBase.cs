@@ -5,7 +5,7 @@ namespace UnityRFramework.Runtime
 {
     /// <summary>
     /// 网络辅助器基类。
-    /// 具体实现（TCP/WebSocket/KCP）放在 Expansion 层。
+    /// 由通道统一轮询，避免 MonoBehaviour 自动调用同名方法。
     /// </summary>
     public abstract class NetworkHelperBase : MonoBehaviour, INetworkHelper
     {
@@ -19,7 +19,10 @@ namespace UnityRFramework.Runtime
         public abstract void Send(int msgId, byte[] body);
 
         /// <inheritdoc/>
-        public abstract void Update();
+        void INetworkHelper.Update() => Poll();
+
+        /// <summary>由网络通道驱动一次接收队列处理。</summary>
+        public abstract void Poll();
 
         /// <inheritdoc/>
         public abstract bool IsConnected { get; }

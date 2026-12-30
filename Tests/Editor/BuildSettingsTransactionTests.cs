@@ -122,6 +122,9 @@ namespace UnityRFramework.Editor.Tests
 
             // 后端跟随当前值：避免应用/恢复触发脚本后端切换相关的编译。
             profile.Platform.ScriptingBackend = baselineBackend;
+            profile.Platform.ApiCompatibilityLevel = PlayerSettings.GetApiCompatibilityLevel(
+                UnityEditor.Build.NamedBuildTarget.Standalone);
+            profile.Platform.IncrementalGC = PlayerSettings.gcIncremental;
 
             string[] sceneGuids = AssetDatabase.FindAssets("t:SceneAsset");
             if (sceneGuids.Length > 0)

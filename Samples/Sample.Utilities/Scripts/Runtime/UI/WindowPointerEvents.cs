@@ -2,6 +2,9 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.Events;
 using System.Collections.Generic;
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+using UnityEngine.InputSystem;
+#endif
 
 namespace UnityRFramework.Runtime
 {
@@ -18,17 +21,24 @@ namespace UnityRFramework.Runtime
 
         private void Update()
         {
-            if (EventSystem.current == null || !Input.GetMouseButtonDown(0))
-            {
-                return;
-            }
+            EventSystem system = EventSystem.current;
+            if (system == null) return;
 
-            PointerEventData eventData = new PointerEventData(EventSystem.current)
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+            Pointer pointer = Pointer.current;
+            if (pointer == null || !pointer.press.wasPressedThisFrame) return;
+            Vector2 position = pointer.position.ReadValue();
+#else
+            if (!Input.GetMouseButtonDown(0)) return;
+            Vector2 position = Input.mousePosition;
+#endif
+
+            PointerEventData eventData = new PointerEventData(system)
             {
-                position = Input.mousePosition
+                position = position
             };
             raycastResults.Clear();
-            EventSystem.current.RaycastAll(eventData, raycastResults);
+            system.RaycastAll(eventData, raycastResults);
             bool inside = false;
             for (int i = 0; i < raycastResults.Count; i++)
             {

@@ -5,7 +5,7 @@
 > 旧框架源码：旧仓库根目录下的 `UnityFramework/`。下文旧脚本路径相对此目录。\
 > 当前目标：把旧框架当作需求和算法素材库，不把旧架构、旧依赖和历史缺陷复制进
 > UnityRFramework。
-> 接入状态：第二、三节已完成。第四节仅保留旧示例候选，按实际项目需求再评估。
+> 接入状态：已收尾。第二、三节已完成，第四节只保留最终采用的五项，其余旧示例不再搬运。
 
 ## 一、审计结论
 
@@ -99,51 +99,21 @@
 | Camera 控制器 | `Runtime/Camera/*` | 已完成，`Samples/Sample.Utilities/Scripts/Runtime/Scene/OrbitCameraController.cs`；提供不依赖第三方输入包的 UGUI/鼠标/触摸环绕控制器 |
 | 小项目 Messenger | `Runtime/Utility/Messenger.cs` | 已完成，`Samples/Sample.Utilities/Scripts/Runtime/Messaging/Messenger.cs`；仅供小项目使用，不替代框架 EventModule |
 
-## 四、旧 Samples 后续素材
+## 四、旧 Samples 最终采用项
 
-旧目录：旧仓库根目录下的 `Samples/`，与 `UnityFramework/` 同级。
+按功能需求重写，不复制旧工程依赖、场景或资源。五项均已实现；原先其余候选和视觉参考不再安排搬运。
+以后有新的产品需求时按当前工程重新设计，不再维护旧清单作为开发队列。
 
-该目录共有 1203 个文件，其中包括 92 个 C#、30 个场景和 31 个 Prefab。这些内容是
-旧项目中的示例和小功能，本阶段不搬运；以下只记录值得以后重写的需求。迁移时不得连同
-旧 GF 入口、内嵌插件源码或旧场景结构整体复制。
-
-### 4.1 有实际复用价值
-
-| 功能 | 旧目录 | 后续方向 |
+| 功能 | 现有实现 | 范围 |
 |---|---|---|
-| UGUI 调色板/颜色选择器 | `ColorPalette` | 对 XR 标注、材质调色和编辑工具有价值；重写 HSV/Alpha 模型，移除静态单例和固定 256×256 颜色数组，输出 `Color` 与十六进制文本 |
-| 屏幕软键盘 | `InnerKeyBoard`、`KeyBoard` | 对无实体键盘的 XR/触屏项目价值较高；合并两套实现，去除 `py4n/input.core` 等依赖和乱码源码，支持普通文本、数字、小数、正负号、大小写、退格、确认与取消 |
-| 循环列表/分页 ScrollView | `ScrollView/demo1`、`demo2` | 保留虚拟化列表、轮播和分页吸附需求；按通用数据源和 Item 复用接口重写，不保留硬编码 Sprite、固定间距和旧拖拽计算 |
-| UGUI 表情、行内图片和超链接 | `EmojiText`、`LinkSpriteText` | 聊天、说明书和培训内容可能使用；旧实现较大且绑定旧图集格式，后续应拆成解析、网格生成、点击命中和 Editor 图集生成四部分 |
-| 视频播放控制器 | `VideoPlay` | 对 XR 本地/远程视频展示有直接价值；基于 `VideoPlayer` 重写播放、暂停、进度、音量、全屏、加载和错误状态，不依赖旧 UI 包装层 |
-| Tooltip/鼠标跟随提示 | `GameMain/Examples/TipsUI` | 桌面和编辑型 XR 项目常用；基于 Canvas 坐标转换重写，支持屏幕边缘避让、延迟显示和复用实例 |
-| 触摸旋转/缩放/射线选择 | `Touch` | 移动端查看器有价值；按新 Input System 或项目输入抽象重写，区分单指旋转、双指缩放、UI 穿透和相机/物体控制 |
-| Slider 控制 Animator 进度 | `UISliderControlAnimator` | 产品演示和机械动画拖动有用；改为普通 `Slider` 组合组件，处理 Animator Layer、状态切换、归一化时间和禁用恢复 |
-| WebGL 浏览器互操作 | `WebGL` | WebGL 项目可能需要 URL、Cookie、文件选择、下载和 JavaScript 回调；放 Expansion/Platform/WebGL，重新定义 `.jslib` 协议和异常边界 |
-| Windows 外部程序窗口嵌入 | `EmbedEXE` | 工业/XR 多程序集成偶尔有用；放 Expansion/Platform/Windows，处理进程退出、窗口句柄变化、位数、权限和 Shutdown 清理 |
-| 问答/单选题 UI | `ChoiceQuestion`、`Question` | 培训、考核类 XR 项目可作为业务 Sample；数据结构、答题状态和 UI 展示应与当前 Config/UI/Event 重新组合，不进入框架 Runtime |
+| 调色板 | `Expansion.ColorPicker` | HSV、透明度、十六进制输入、拖选和预览 |
+| 屏幕软键盘 | `Expansion.SoftKeyboard` | 文本与数字、正负号、大小写、退格、确认和取消 |
+| 循环分页轮播 | `Expansion.Carousel` | 水平拖动吸附、首尾循环、数据绑定、三页复用和自动翻页 |
+| 视频播放器 | `Expansion.VideoPlayer` | 视频剪辑或 URL、播放控制、画布内全屏和错误通知 |
+| 指针跟随提示 | `Expansion.UI/PointerTooltip` | 延迟、共享视图、边缘避让及禁用清理 |
 
-### 4.2 可保留为视觉或交互参考
-
-| 功能 | 旧目录 | 结论 |
-|---|---|---|
-| UI 飘动、闪光、正弦线 | `Logo`、`GameMain/Examples/Skode`、`Sine` | 可作为效果 Sample；旧实现依赖 DOTween 或逐帧重建，不进入默认 Runtime |
-| 第一人称移动 | `FPS` | 只保留需求；旧 Input Manager 实现不搬，项目按 Input System/XRI Character Controller 选择方案 |
-| TMP 链接与富文本 | `TextMeshProDemo`、`TextPro` | 当前默认 UGUI；以后接入 TMP 扩展时参考交互需求，不复制旧 Inspector 和后处理器 |
-| 音视频覆盖层交互 | `VideoPlay/Overlay.cs` | 与视频控制器一起重新设计，不单独搬运 |
-| Wave/轮播/滚动展示 | `Logo`、`ScrollView/demo3` | 只作为视觉和交互原型，算法需按实际 UI 重新实现 |
-
-### 4.3 不作为搬运来源
-
-| 旧目录 | 原因 |
-|---|---|
-| `GameMain/Examples/Launcher` | 绑定旧框架启动、网络、设置、Entity 和 UI 生命周期，当前 Demo 已承担框架验收职责 |
-| `GameMain/Plugins/Demigiant` | 内嵌的旧 DOTween 源码；需要 DOTween 时应通过正式扩展和受控版本接入 |
-| `HybridCLRDemo`、`ProtobufDemo` | 第三方插件示例应跟随当前插件版本和官方 API 重新建立，不从旧 Demo 复制 |
-| `Weather` | 绑定具体天气接口、城市码和旧数据结构，不是框架通用能力 |
-| `Task` | 绑定旧业务 Task 系统，当前框架没有对应业务模块 |
-| `GameMain/Examples/Encryption`、`AsyncLoadScene`、`ScriptableObject` | 当前 Utility、SceneModule 或 Unity 原生能力已经覆盖，示例本身没有额外迁移价值 |
-| `GameMain/Examples/SpecialButton` | 仅演示旧长按/双击按钮；对应 Runtime 组件会单独重写 |
+前四项分别独立导入，不依赖彼此或 `Expansion.UI`。在有事件系统的 Canvas 下选择创建菜单即可生成基本布局。
+原有纵向虚拟列表、相机触控和 Windows 程序启动等已实现能力保留。
 
 ## 五、已经被当前框架覆盖
 
@@ -189,4 +159,4 @@
 
 ## 七、后续维护
 
-第二、三节按现有实现维护。轻量工具继续归入 `Sample.Utilities`，安全数值验收独立放在 `Sample.Security`。第四节未安排开发，已有固定高度虚拟列表和环绕相机触控能力，后续按实际需求评估其余部分。
+已实现功能按所属模块维护。轻量工具归入 `Sample.Utilities`，安全数值验收独立放在 `Sample.Security`。独立功能按需导入对应扩展，通用 UGUI 小组件放入 `Expansion.UI`。

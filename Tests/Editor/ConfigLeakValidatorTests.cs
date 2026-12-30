@@ -58,6 +58,25 @@ namespace UnityRFramework.Editor.Tests
             }
         }
 
+        [Test]
+        public void EncryptedReleaseWarnsAboutPlainJsonWithoutBlockingOrDeletingIt()
+        {
+            const string path = ConfigOutput + "/Json/Item.json";
+            CreateAsset(path, "{\"id\":1}");
+            using (ValidationFixture fixture = CreateFixture(false))
+            {
+                fixture.Profile.Recipe = BuildRecipe.Player;
+                fixture.Configuration.Options.ConfigBinaryProtection =
+                    RFramework.ConfigProtectionMode.EncryptedAndAuthenticated;
+                var issues = RunValidator(fixture);
+                Assert.That(issues, Has.Some.Matches<BuildValidationIssue>(issue =>
+                    issue.Level == BuildValidationLevel.Warning && issue.Message.Contains("明文 JSON")));
+                Assert.That(issues, Has.None.Matches<BuildValidationIssue>(issue =>
+                    issue.Level == BuildValidationLevel.Error));
+                Assert.AreEqual("{\"id\":1}", File.ReadAllText(path));
+            }
+        }
+
         /// <summary>Development Build 允许 Config JSON，且不因 JSON 产生泄漏错误。</summary>
         [Test]
         public void DevelopmentBuildReportsIncludedConfigLeaksAsWarnings()

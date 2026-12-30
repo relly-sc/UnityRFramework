@@ -4,6 +4,9 @@ using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using UnityEngine;
+#if URF_HAS_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+using UnityEngine.InputSystem;
+#endif
 
 namespace UnityRFramework.Runtime
 {
@@ -235,15 +238,52 @@ namespace UnityRFramework.Runtime
                 }
             }
 
-            if (Input.GetKeyDown(debuggerComponent.ToggleKey))
+            if (ShortcutPressed(debuggerComponent.ToggleKey))
             {
                 ToggleFullWindow();
             }
 
-            if (showFullWindow && Input.GetKeyDown(debuggerComponent.SwitchTabKey))
+            if (showFullWindow && ShortcutPressed(debuggerComponent.SwitchTabKey))
             {
                 tabIndex = (tabIndex + 1) % 3;
             }
+        }
+
+        // 保留预制体序列化的 KeyCode，不依赖运行时 IMGUI 键盘事件。
+        private static bool ShortcutPressed(KeyCode code)
+        {
+#if ENABLE_LEGACY_INPUT_MANAGER
+            return Input.GetKeyDown(code);
+#elif URF_HAS_INPUT_SYSTEM && ENABLE_INPUT_SYSTEM
+            Keyboard keyboard = Keyboard.current;
+            if (keyboard == null) return false;
+
+            Key key;
+            if (code >= KeyCode.F1 && code <= KeyCode.F12)
+                key = Key.F1 + (code - KeyCode.F1);
+            else if (code >= KeyCode.A && code <= KeyCode.Z)
+                key = Key.A + (code - KeyCode.A);
+            else if (code >= KeyCode.Alpha1 && code <= KeyCode.Alpha9)
+                key = Key.Digit1 + (code - KeyCode.Alpha1);
+            else
+            {
+                switch (code)
+                {
+                    case KeyCode.Alpha0: key = Key.Digit0; break;
+                    case KeyCode.BackQuote: key = Key.Backquote; break;
+                    case KeyCode.Tab: key = Key.Tab; break;
+                    case KeyCode.Escape: key = Key.Escape; break;
+                    case KeyCode.Space: key = Key.Space; break;
+                    case KeyCode.Return: key = Key.Enter; break;
+                    case KeyCode.LeftArrow: key = Key.LeftArrow; break;
+                    case KeyCode.RightArrow: key = Key.RightArrow; break;
+                    default: return false;
+                }
+            }
+            return keyboard[key].wasPressedThisFrame;
+#else
+            return false;
+#endif
         }
 
         private void ToggleFullWindow()
@@ -592,7 +632,10 @@ namespace UnityRFramework.Runtime
         // 辅助
         // ============================================================
 
-        private void RefreshModuleInfos()
+        private void RefreshModuleInfos() => CollectModuleInfos(moduleInfos);
+
+        /// <summary>为调试窗口和屏幕面板采集相同的只读模块快照。</summary>
+        public static void CollectModuleInfos(List<IDebuggerInfo> moduleInfos)
         {
             moduleInfos.Clear();
 
@@ -603,83 +646,94 @@ namespace UnityRFramework.Runtime
                     RFramework.RFrameworkLog.IsInitialized ? "Initialized" : "Not initialized",
                     new Dictionary<string, string>
                     {
-                        { "Cached Logs", LogCount.ToString() }
+                        { "Cached Logs", DebuggerOverlay.LogCount.ToString() }
                     }));
 
                 // Base
                 UnityRFrameworkController baseComponent = GameEntry.Framework;
                 if (baseComponent != null)
-                    moduleInfos.Add(new ModuleDebugInfo("Base", "Running",
-                        new Dictionary<string, string>
-                        {
-                            { "Frame Rate", baseComponent.FrameRate.ToString() },
-                            { "Game Speed", string.Format("{0:0.##}", baseComponent.GameSpeed) },
-                            { "Game Paused", baseComponent.IsGamePaused.ToString() },
-                            { "Run In Background", baseComponent.RunInBackground.ToString() }
-                        }));
+                {
+                    var details = new Dictionary<string, string>
+                    {
+                        { "Frame Rate", baseComponent.FrameRate.ToString() },
+                        { "Game Speed", string.Format("{0:0.##}", baseComponent.GameSpeed) },
+                        { "Game Paused", baseComponent.IsGamePaused.ToString() },
+                        { "Run In Background", baseComponent.RunInBackground.ToString() }
+                    };
+                    moduleInfos.Add(new ModuleDebugInfo("Base", "Running", details));
+                }
 
                 // Debugger
                 DebuggerComponent debugger = GameEntry.Get<DebuggerComponent>();
                 if (debugger != null)
+                {
+                    var details = new Dictionary<string, string>
+                    {
+                        { "FPS", string.Format("{0:F1}", DebuggerOverlay.CurrentFps) },
+                        { "Cached Logs", string.Format("{0} / {1}", debugger.LogCount, debugger.MaxLogEntries) }
+                    };
                     moduleInfos.Add(new ModuleDebugInfo("Debugger",
-                        debugger.ActiveWindow ? "Active" : "Inactive",
-                        new Dictionary<string, string>
-                        {
-                            { "FPS", string.Format("{0:F1}", CurrentFps) },
-                            { "Cached Logs", string.Format("{0} / {1}", debugger.LogCount, debugger.MaxLogEntries) }
-                        }));
+                        debugger.ActiveWindow ? "Active" : "Inactive", details));
+                }
 
                 // Event
-                var eventM = RFramework.RFrameworkModuleHost.Get<RFramework.IEventModule>();
+                var eventM = RFramework.RFrameworkModuleHost.GetExisting<RFramework.IEventModule>();
                 if (eventM != null)
-                    moduleInfos.Add(new ModuleDebugInfo("Event", "Active",
-                        new Dictionary<string, string>
-                        {
-                            { "Handlers", eventM.HandlerCount.ToString() },
-                            { "Queued Async Events", eventM.AsyncEventCount.ToString() }
-                        }));
+                {
+                    var details = new Dictionary<string, string>
+                    {
+                        { "Handlers", eventM.HandlerCount.ToString() },
+                        { "Queued Async Events", eventM.AsyncEventCount.ToString() }
+                    };
+                    moduleInfos.Add(new ModuleDebugInfo("Event", "Active", details));
+                }
 
                 // Fsm
-                var fsmM = RFramework.RFrameworkModuleHost.Get<RFramework.IFsmModule>();
+                var fsmM = RFramework.RFrameworkModuleHost.GetExisting<RFramework.IFsmModule>();
                 if (fsmM != null)
                     moduleInfos.Add(new ModuleDebugInfo("Fsm",
                         string.Format("FSMs: {0}", fsmM.FsmCount), null));
 
                 // Procedure
-                var procM = RFramework.RFrameworkModuleHost.Get<RFramework.IProcedureModule>();
+                var procM = RFramework.RFrameworkModuleHost.GetExisting<RFramework.IProcedureModule>();
                 if (procM != null)
                 {
                     var current = procM.CurrentProcedure;
-                    string procName = current != null
-                        ? current.GetType().Name
-                        : "(none)";
-                    moduleInfos.Add(new ModuleDebugInfo("Procedure",
-                        procName,
-                        new Dictionary<string, string>
-                        {
-                            { "Registered", procM.ProcedureCount.ToString() },
-                            { "Running Time", string.Format("{0:F1}s", procM.CurrentProcedureTime) }
-                        }));
+                    string procName = current != null ? current.GetType().Name : "(none)";
+                    var procDetails = new Dictionary<string, string>
+                    {
+                        { "Registered", procM.ProcedureCount.ToString() },
+                        { "Running Time", string.Format("{0:F1}s", procM.CurrentProcedureTime) }
+                    };
+                    moduleInfos.Add(new ModuleDebugInfo("Procedure", procName, procDetails));
                 }
 
                 // Pool
-                var poolM = RFramework.RFrameworkModuleHost.Get<RFramework.IPoolModule>();
+                var poolM = RFramework.RFrameworkModuleHost.GetExisting<RFramework.IPoolModule>();
                 if (poolM != null)
+                {
+                    var details = new Dictionary<string, string>
+                    {
+                        { "Object Pools", poolM.PoolCount.ToString() }
+                    };
                     moduleInfos.Add(new ModuleDebugInfo("Pool",
-                        string.Format("Pools: {0}", poolM.PoolCount),
-                        new Dictionary<string, string>
-                        {
-                            { "Object Pools", poolM.PoolCount.ToString() }
-                        }));
+                        string.Format("Pools: {0}", poolM.PoolCount), details));
+                }
 
                 // Timer
-                var timerM = RFramework.RFrameworkModuleHost.Get<RFramework.ITimerModule>();
+                var timerM = RFramework.RFrameworkModuleHost.GetExisting<RFramework.ITimerModule>();
                 if (timerM != null)
+                {
+                    var details = new Dictionary<string, string>
+                    {
+                        { "Active Timers", timerM.TimerCount.ToString() }
+                    };
                     moduleInfos.Add(new ModuleDebugInfo("Timer",
-                        string.Format("Timers: {0}", timerM.TimerCount), null));
+                        string.Format("Timers: {0}", timerM.TimerCount), details));
+                }
 
                 // Resource
-                var resM = RFramework.RFrameworkModuleHost.Get<RFramework.IResourceModule>();
+                var resM = RFramework.RFrameworkModuleHost.GetExisting<RFramework.IResourceModule>();
                 if (resM != null)
                 {
                     ResourceComponent resourceComponent =
@@ -687,26 +741,32 @@ namespace UnityRFramework.Runtime
                     double diskCacheMb = resourceComponent != null
                         ? resourceComponent.DiskCacheSizeBytes / (1024d * 1024d)
                         : 0d;
-                    moduleInfos.Add(new ModuleDebugInfo(
-                        "Resource",
+                    var details = new Dictionary<string, string>
+                    {
+                        { "Loaded Assets", resM.LoadedAssetCount.ToString() },
+                        { "Loading Assets", resM.LoadingAssetCount.ToString() },
+                        { "Disk Cache", string.Format("{0:0.00} MB", diskCacheMb) }
+                    };
+                    moduleInfos.Add(new ModuleDebugInfo("Resource",
                         string.Format(
                             "Loaded: {0}  Loading: {1}  Cache: {2:0.00} MB",
                             resM.LoadedAssetCount,
                             resM.LoadingAssetCount,
                             diskCacheMb),
-                        new Dictionary<string, string>
-                        {
-                            { "Loaded Assets", resM.LoadedAssetCount.ToString() },
-                            { "Loading Assets", resM.LoadingAssetCount.ToString() },
-                            { "Disk Cache", string.Format("{0:0.00} MB", diskCacheMb) }
-                        }));
+                        details));
                 }
 
                 // Config
-                var cfgM = RFramework.RFrameworkModuleHost.Get<RFramework.IConfigModule>();
+                var cfgM = RFramework.RFrameworkModuleHost.GetExisting<RFramework.IConfigModule>();
                 if (cfgM != null)
+                {
+                    var details = new Dictionary<string, string>
+                    {
+                        { "Loaded Tables", cfgM.ConfigCount.ToString() }
+                    };
                     moduleInfos.Add(new ModuleDebugInfo("Config",
-                        string.Format("Tables: {0}", cfgM.ConfigCount), null));
+                        string.Format("Tables: {0}", cfgM.ConfigCount), details));
+                }
 
                 SettingComponent setting = GameEntry.Get<SettingComponent>();
                 if (setting != null)
@@ -718,18 +778,24 @@ namespace UnityRFramework.Runtime
                             { "Pending Save", setting.HasPendingChanges.ToString() }
                         }));
 
-                AdvertisementComponent advertisement = GameEntry.Advertisement;
-                if (advertisement != null)
-                    moduleInfos.Add(new ModuleDebugInfo("Advertisement",
-                        advertisement.IsSupported ? "Supported" : "Not Supported",
+                // Scene
+                var storage = GameEntry.Get<StorageComponent>();
+                if (storage != null)
+                {
+                    var options = storage.CreateDefaultOptions();
+                    moduleInfos.Add(new ModuleDebugInfo("Storage",
+                        string.IsNullOrEmpty(storage.SaveKeyError) ? "Active" : "Save key unavailable",
                         new Dictionary<string, string>
                         {
-                            { "Helper", advertisement.HelperName },
-                            { "Initialized", advertisement.IsInitialized.ToString() }
+                            { "Version", options.Version.ToString() },
+                            { "Protection", options.ProtectionMode.ToString() },
+                            { "Compression", options.CompressionMode.ToString() },
+                            { "Create Backup", options.CreateBackup.ToString() },
+                            { "Recover From Backup", options.RecoverFromBackup.ToString() }
                         }));
+                }
 
-                // Scene
-                var sceneM = RFramework.RFrameworkModuleHost.Get<RFramework.ISceneModule>();
+                var sceneM = RFramework.RFrameworkModuleHost.GetExisting<RFramework.ISceneModule>();
                 if (sceneM != null)
                 {
                     var details = new Dictionary<string, string>
@@ -747,84 +813,112 @@ namespace UnityRFramework.Runtime
                 }
 
                 // UI
-                var uiM = RFramework.RFrameworkModuleHost.Get<RFramework.IUIModule>();
+                var uiM = RFramework.RFrameworkModuleHost.GetExisting<RFramework.IUIModule>();
                 if (uiM != null)
+                {
+                    var details = new Dictionary<string, string>
+                    {
+                        { "Open Forms", uiM.UIFormCount.ToString() }
+                    };
                     moduleInfos.Add(new ModuleDebugInfo("UI",
-                        string.Format("Forms: {0}", uiM.UIFormCount), null));
+                        string.Format("Forms: {0}", uiM.UIFormCount), details));
+                }
 
                 // Entity
-                var entM = RFramework.RFrameworkModuleHost.Get<RFramework.IEntityModule>();
+                var entM = RFramework.RFrameworkModuleHost.GetExisting<RFramework.IEntityModule>();
                 if (entM != null)
+                {
+                    var details = new Dictionary<string, string>
+                    {
+                        { "Entities", entM.EntityCount.ToString() },
+                        { "Loading", entM.LoadingEntityCount.ToString() },
+                        { "Groups", entM.EntityGroupCount.ToString() }
+                    };
                     moduleInfos.Add(new ModuleDebugInfo("Entity",
                         string.Format("Entities: {0}  Loading: {1}  Groups: {2}",
-                            entM.EntityCount, entM.LoadingEntityCount, entM.EntityGroupCount), null));
+                            entM.EntityCount, entM.LoadingEntityCount, entM.EntityGroupCount), details));
+                }
 
                 // Audio
-                var audioM = RFramework.RFrameworkModuleHost.Get<RFramework.IAudioModule>();
+                var audioM = RFramework.RFrameworkModuleHost.GetExisting<RFramework.IAudioModule>();
                 if (audioM != null)
+                {
+                    var details = new Dictionary<string, string>
+                    {
+                        { "Cached Audio Assets", audioM.LoadedAudioAssetCount.ToString() },
+                        { "Current BGM", audioM.CurrentBgmAssetName ?? "(none)" },
+                        { "BGM Vol", string.Format("{0:F2}", audioM.BgmVolume) },
+                        { "SFX Vol", string.Format("{0:F2}", audioM.SfxVolume) },
+                        { "UI Vol", string.Format("{0:F2}", audioM.UIVolume) },
+                        { "Muted", audioM.Muted.ToString() }
+                    };
                     moduleInfos.Add(new ModuleDebugInfo("Audio",
                         audioM.Muted ? "Muted" : string.IsNullOrEmpty(audioM.CurrentBgmAssetName)
                             ? "Idle"
-                            : audioM.IsBgmPaused ? "Paused" : "Playing",
-                        new Dictionary<string, string>
-                        {
-                            { "Cached Audio Assets", audioM.LoadedAudioAssetCount.ToString() },
-                            { "Current BGM", audioM.CurrentBgmAssetName ?? "(none)" },
-                            { "BGM Vol", string.Format("{0:F2}", audioM.BgmVolume) },
-                            { "SFX Vol", string.Format("{0:F2}", audioM.SfxVolume) },
-                            { "UI Vol", string.Format("{0:F2}", audioM.UIVolume) },
-                            { "Muted", audioM.Muted.ToString() }
-                        }));
+                            : audioM.IsBgmPaused ? "Paused" : "Playing", details));
+                }
 
                 // Network
-                var netM = RFramework.RFrameworkModuleHost.Get<RFramework.INetworkModule>();
+                var netM = RFramework.RFrameworkModuleHost.GetExisting<RFramework.INetworkModule>();
                 if (netM != null)
                 {
-                    RFramework.INetworkChannel defaultChannel = netM.DefaultChannel;
+                    RFramework.INetworkChannel defaultChannel = netM.GetChannel("Default");
+                    var details = new Dictionary<string, string>
+                    {
+                        { "Channels", netM.ChannelCount.ToString() },
+                        { "Default Channel", defaultChannel != null ? defaultChannel.Name : "(none)" },
+                        { "Remote Endpoint", defaultChannel != null && !string.IsNullOrEmpty(defaultChannel.CurrentIP)
+                            ? string.Format("{0}:{1}", defaultChannel.CurrentIP, defaultChannel.CurrentPort)
+                            : "(none)" },
+                        { "Heartbeat", defaultChannel != null
+                            ? string.Format("{0:F1}s", defaultChannel.HeartbeatInterval)
+                            : "0.0s" },
+                        { "Auto Reconnect", (defaultChannel != null && defaultChannel.AutoReconnect).ToString() }
+                    };
                     moduleInfos.Add(new ModuleDebugInfo("Network",
                         defaultChannel != null && defaultChannel.IsConnected
                             ? "Connected"
-                            : "Disconnected",
-                        new Dictionary<string, string>
-                        {
-                            { "Channels", netM.ChannelCount.ToString() },
-                            { "Default Channel", defaultChannel != null ? defaultChannel.Name : "(none)" },
-                            { "Remote Endpoint", defaultChannel != null && !string.IsNullOrEmpty(defaultChannel.CurrentIP)
-                                ? string.Format("{0}:{1}", defaultChannel.CurrentIP, defaultChannel.CurrentPort)
-                                : "(none)" },
-                            { "Heartbeat", defaultChannel != null
-                                ? string.Format("{0:F1}s", defaultChannel.HeartbeatInterval)
-                                : "0.0s" },
-                            { "Auto Reconnect", (defaultChannel != null && defaultChannel.AutoReconnect).ToString() }
-                        }));
+                            : "Disconnected", details));
                 }
 
                 // Localization
-                var locM = RFramework.RFrameworkModuleHost.Get<RFramework.ILocalizationModule>();
+                var locM = RFramework.RFrameworkModuleHost.GetExisting<RFramework.ILocalizationModule>();
                 if (locM != null)
+                {
+                    var details = new Dictionary<string, string>
+                    {
+                        { "Loaded Packs", locM.LoadedLanguageCount.ToString() },
+                        { "Supported Languages", locM.SupportedLanguages.Count.ToString() }
+                    };
                     moduleInfos.Add(new ModuleDebugInfo("Localization",
-                        locM.CurrentLanguage ?? "(none)",
-                        new Dictionary<string, string>
-                        {
-                            { "Loaded Packs", locM.LoadedLanguageCount.ToString() },
-                            { "Supported Languages", locM.SupportedLanguages.Count.ToString() }
-                        }));
+                        locM.CurrentLanguage ?? "(none)", details));
+                }
 
                 // WebRequest
-                var webM = RFramework.RFrameworkModuleHost.Get<RFramework.IWebRequestModule>();
+                var webM = RFramework.RFrameworkModuleHost.GetExisting<RFramework.IWebRequestModule>();
                 if (webM != null)
+                {
+                    var details = new Dictionary<string, string>
+                    {
+                        { "Active", webM.ActiveRequestCount.ToString() },
+                        { "Queued", webM.QueuedRequestCount.ToString() }
+                    };
                     moduleInfos.Add(new ModuleDebugInfo("WebRequest",
-                        string.Format("Active: {0}  Queued: {1}", webM.ActiveRequestCount, webM.QueuedRequestCount), null));
+                        string.Format("Active: {0}  Queued: {1}", webM.ActiveRequestCount, webM.QueuedRequestCount), details));
+                }
 
                 // Download
-                var downloadM = RFramework.RFrameworkModuleHost.Get<RFramework.IDownloadModule>();
+                var downloadM = RFramework.RFrameworkModuleHost.GetExisting<RFramework.IDownloadModule>();
                 if (downloadM != null)
+                {
+                    var details = new Dictionary<string, string>
+                    {
+                        { "Active", downloadM.ActiveDownloadCount.ToString() },
+                        { "Partial Bytes", downloadM.ActiveDownloadedBytes.ToString() }
+                    };
                     moduleInfos.Add(new ModuleDebugInfo("Download",
-                        string.Format("Active: {0}", downloadM.ActiveDownloadCount),
-                        new Dictionary<string, string>
-                        {
-                            { "Partial Bytes", downloadM.ActiveDownloadedBytes.ToString() }
-                        }));
+                        string.Format("Active: {0}", downloadM.ActiveDownloadCount), details));
+                }
             }
             catch (Exception e)
             {
@@ -1027,7 +1121,7 @@ namespace UnityRFramework.Runtime
             /// <param name="name">模块名称。</param>
             /// <param name="status">状态摘要。</param>
             /// <param name="details">详细键值信息。</param>
-            public ModuleDebugInfo(string name, string status, Dictionary<string, string> details)
+            public ModuleDebugInfo(string name, string status, Dictionary<string, string> details = null)
             {
                 this.name = name;
                 this.status = status;

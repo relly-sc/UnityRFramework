@@ -1,8 +1,11 @@
 #if UNITY_EDITOR
 
+using System;
+using System.IO;
 using RFramework;
 using UnityEditor;
 using UnityEngine;
+using UnityRFramework.Runtime;
 
 namespace UnityRFramework.Editor
 {
@@ -10,6 +13,11 @@ namespace UnityRFramework.Editor
     [CustomEditor(typeof(Runtime.StorageComponent))]
     public sealed class StorageComponentEditor : UnityRFrameworkComponentEditorBase
     {
+        private static readonly string[] ProtectionChoices =
+        {
+            "不加密", "项目级加密"
+        };
+
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
@@ -31,34 +39,11 @@ namespace UnityRFramework.Editor
             EditorGUILayout.PropertyField(
                 serializedObject.FindProperty("defaultCompressionMode"),
                 new GUIContent("默认压缩"));
-            EditorGUILayout.PropertyField(
-                serializedObject.FindProperty("defaultProtectionMode"),
-                new GUIContent("默认数据保护"));
-            SerializedProperty protectionMode = serializedObject.FindProperty(
-                "defaultProtectionMode");
-            if (protectionMode.enumValueIndex != 0)
-            {
-                EditorGUILayout.PropertyField(
-                    serializedObject.FindProperty("defaultProtectionKeyId"),
-                    new GUIContent(
-                        "存档密钥标识",
-                        "默认使用 SaveKey；轮换时使用 SaveKey.版本号，并保留旧密钥直到存档迁移完成。"));
-                SerializedProperty automaticallyManage = serializedObject.FindProperty(
-                    "automaticallyManageSaveKey");
-                EditorGUILayout.PropertyField(
-                    automaticallyManage,
-                    new GUIContent(
-                        "自动管理安装级密钥",
-                        "仅启用加密时创建密钥；关闭后由项目代码注入 IKeyStore 或 IDataProtector。"));
+            SerializedProperty protectionMode = serializedObject.FindProperty("defaultProtectionMode");
+            protectionMode.intValue = EditorGUILayout.Popup("默认数据保护", protectionMode.intValue, ProtectionChoices);
+            if (protectionMode.intValue == (int)StorageProtectionMode.EncryptedAndAuthenticated)
+                DrawProjectKey();
 
-                EditorGUILayout.HelpBox(
-                    automaticallyManage.boolValue
-                        ? "自动管理会为本次安装生成随机 SaveKey。Windows 项目导入 "
-                          + "Expansion.Security.Windows 后自动使用当前用户 DPAPI；未导入时使用基础文件密钥仓。"
-                        : "自动管理已关闭。保存或加载加密存档前，必须调用 "
-                          + "SetManagedSaveKeyStore 或 SetDataProtector。",
-                    automaticallyManage.boolValue ? MessageType.Info : MessageType.Warning);
-            }
             EditorGUILayout.PropertyField(
                 serializedObject.FindProperty("createBackupByDefault"),
                 new GUIContent("默认创建备份"));
@@ -68,6 +53,36 @@ namespace UnityRFramework.Editor
 
             serializedObject.ApplyModifiedProperties();
             DrawRuntimeInformation();
+        }
+
+        private static void DrawProjectKey()
+        {
+            EditorGUILayout.HelpBox(
+                "项目密钥随包分发，只防普通查看和修改，不绑定设备。升级和换机构建请沿用原文件；"
+                + "升级前先用旧版和原密钥迁出旧安装级存档。\n" + SaveKeyFileGenerator.DefaultPath, MessageType.Info);
+            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
+            {
+                if (!File.Exists(SaveKeyFileGenerator.DefaultPath))
+                {
+                    EditorGUILayout.HelpBox("缺少 SaveKey.bytes。已有存档请恢复原密钥，不要重新生成。", MessageType.Warning);
+                    if (GUILayout.Button("首次生成 SaveKey.bytes"))
+                        SaveKeyFileGenerator.GenerateDefault();
+                    return;
+                }
+
+                TextAsset asset = AssetDatabase.LoadAssetAtPath<TextAsset>(SaveKeyFileGenerator.DefaultPath);
+                byte[] bytes = asset != null ? asset.bytes : null;
+                bool valid = ProjectSaveKeyProvider.IsValidFile(bytes);
+                if (bytes != null) Array.Clear(bytes, 0, bytes.Length);
+                if (!valid)
+                {
+                    EditorGUILayout.HelpBox("项目存档密钥文件无效，请恢复原文件。", MessageType.Error);
+                    return;
+                }
+
+                if (GUILayout.Button(new GUIContent("更换 SaveKey.bytes", "先备份旧密钥。更换后旧加密存档无法直接读取。")))
+                    SaveKeyFileGenerator.ReplaceDefault();
+            }
         }
     }
 }

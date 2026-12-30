@@ -711,17 +711,9 @@ namespace UnityRFramework.Editor
                 return;
             }
 
-            HashSet<string> symbols = GetEffectiveDefineSymbols(profile);
-            foreach (string symbol in symbols)
-            {
-                if (ReleaseTestSymbols.Contains(symbol))
-                {
-                    issues.Add(BuildValidationIssue.Error(
-                        ReleaseSecurityCode,
-                        $"正式构建不能包含测试宏 '{symbol}'，请从目标平台宏或 Profile 公共宏中移除。",
-                        GroupReleaseSecurity));
-                }
-            }
+            BuildTargetGroup group = UnityEditor.BuildPipeline.GetBuildTargetGroup(profile.Platform.Target);
+            var namedTarget = NamedBuildTarget.FromBuildTargetGroup(group);
+            ValidateReleaseSymbols(profile, PlayerSettings.GetScriptingDefineSymbols(namedTarget), issues);
 
             if (profile.Platform.ScriptingBackend ==
                 UnityEditor.ScriptingImplementation.Mono2x)
@@ -746,17 +738,13 @@ namespace UnityRFramework.Editor
         }
 
         /// <summary>
-        /// 合并目标平台当前宏与 Profile 的增删宏，得到本次应用后实际生效的宏集合。
+        /// 合并目标平台当前宏与 Profile 的增删宏，检查正式构建中仍然生效的测试宏。
         /// </summary>
-        private static HashSet<string> GetEffectiveDefineSymbols(
-            UnityRFrameworkBuildProfile profile)
+        internal static void ValidateReleaseSymbols(UnityRFrameworkBuildProfile profile,
+            string current, ICollection<BuildValidationIssue> issues)
         {
             HashSet<string> symbols = new HashSet<string>(
                 StringComparer.OrdinalIgnoreCase);
-            BuildTargetGroup group =
-                UnityEditor.BuildPipeline.GetBuildTargetGroup(profile.Platform.Target);
-            NamedBuildTarget namedTarget = NamedBuildTarget.FromBuildTargetGroup(group);
-            string current = PlayerSettings.GetScriptingDefineSymbols(namedTarget);
             AddDefineSymbols(current, symbols);
 
             if (profile.Platform.RemoveDefineSymbols != null)
@@ -783,7 +771,16 @@ namespace UnityRFramework.Editor
                 }
             }
 
-            return symbols;
+            foreach (string symbol in symbols)
+            {
+                if (ReleaseTestSymbols.Contains(symbol))
+                {
+                    issues.Add(BuildValidationIssue.Error(
+                        ReleaseSecurityCode,
+                        $"正式构建不能包含测试宏 '{symbol}'，请从目标平台宏或 Profile 公共宏中移除。",
+                        GroupReleaseSecurity));
+                }
+            }
         }
 
         /// <summary>将 Unity 分号分隔的宏字符串加入集合。</summary>

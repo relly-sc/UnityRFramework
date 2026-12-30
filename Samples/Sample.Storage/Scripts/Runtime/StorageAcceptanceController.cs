@@ -14,8 +14,6 @@ namespace UnityRFramework.Sample.Storage
     [DisallowMultipleComponent]
     public sealed class StorageAcceptanceController : MonoBehaviour
     {
-        private const string KeyId = "SaveKey.SampleStorage";
-
         [SerializeField] private Dropdown slotDropdown;
         [SerializeField] private InputField playerNameInput;
         [SerializeField] private InputField levelInput;
@@ -27,8 +25,8 @@ namespace UnityRFramework.Sample.Storage
         [SerializeField] private Button deleteButton;
         [SerializeField] private Button listButton;
         [SerializeField] private Button corruptButton;
-        [SerializeField] private Button deleteKeyButton;
-        [SerializeField] private Button recreateKeyButton;
+        [SerializeField] private Button saveAutoButton;
+        [SerializeField] private Button loadAutoButton;
         [SerializeField] private Button restartButton;
         [SerializeField] private Button quitButton;
         [SerializeField] private Text environmentText;
@@ -45,15 +43,15 @@ namespace UnityRFramework.Sample.Storage
             operationButtons = new[]
             {
                 saveButton, loadButton, deleteButton, listButton, corruptButton,
-                deleteKeyButton, recreateKeyButton
+                saveAutoButton, loadAutoButton
             };
-            saveButton.onClick.AddListener(() => Run(SaveAsync));
-            loadButton.onClick.AddListener(() => Run(LoadAsync));
+            saveButton.onClick.AddListener(() => Run(() => SaveAsync(false)));
+            loadButton.onClick.AddListener(() => Run(() => LoadAsync(CurrentSlot)));
             deleteButton.onClick.AddListener(() => Run(DeleteAsync));
             listButton.onClick.AddListener(() => Run(ListAsync));
             corruptButton.onClick.AddListener(() => Run(CorruptAndRecoverAsync));
-            deleteKeyButton.onClick.AddListener(DeleteKey);
-            recreateKeyButton.onClick.AddListener(RecreateKey);
+            saveAutoButton.onClick.AddListener(() => Run(() => SaveAsync(true)));
+            loadAutoButton.onClick.AddListener(() => Run(() => LoadAsync(StorageSlotNames.AutoSave)));
             restartButton.onClick.AddListener(Restart);
             quitButton.onClick.AddListener(GameEntry.Quit);
 
@@ -65,15 +63,35 @@ namespace UnityRFramework.Sample.Storage
                 return;
             }
 
-            string keyStore = !string.IsNullOrEmpty(storage.ManagedSaveKeyStoreTypeName)
-                ? GetShortTypeName(storage.ManagedSaveKeyStoreTypeName)
-                : !string.IsNullOrEmpty(storage.ManagedSaveKeyStoreError)
-                    ? "初始化失败：" + storage.ManagedSaveKeyStoreError
-                    : "未启用自动密钥管理";
-            environmentText.text = "存档目录：" + storage.StorageRootPath
-                + "\n密钥仓：" + keyStore;
+            // 示例允许逐次切换保护方式，但绝不创建、替换或删除项目密钥。
+            TextAsset asset = Resources.Load<TextAsset>(ProjectSaveKeyProvider.ResourcePath);
+            encryptionToggle.isOn = false;
+            encryptionToggle.interactable = asset != null;
+            environmentText.text = "存档目录：" + storage.StorageRootPath;
+            if (asset != null)
+            {
+                byte[] bytes = asset.bytes;
+                try
+                {
+                    storage.SetProjectSaveKey(bytes);
+                }
+                catch (RFrameworkException exception)
+                {
+                    SetOperationsInteractable(false);
+                    encryptionToggle.interactable = false;
+                    SetStatus("项目存档密钥无效，请恢复原文件", true);
+                    AppendLog(exception.Message, true);
+                    return;
+                }
+                finally
+                {
+                    Array.Clear(bytes, 0, bytes.Length);
+                }
+            }
+            SetOperationsInteractable(true);
             SetStatus("准备完成", false);
-            AppendLog("可直接保存，也可开启压缩或加密后保存。", false);
+            AppendLog(asset != null ? "已加载 SaveKey.bytes，可选择加密并认证。"
+                : "仅明文模式。需要加密时，请在存档组件首次生成或恢复 SaveKey.bytes 后重启。", false);
         }
 
         private void OnDestroy()
@@ -83,8 +101,8 @@ namespace UnityRFramework.Sample.Storage
             deleteButton.onClick.RemoveAllListeners();
             listButton.onClick.RemoveAllListeners();
             corruptButton.onClick.RemoveAllListeners();
-            deleteKeyButton.onClick.RemoveAllListeners();
-            recreateKeyButton.onClick.RemoveAllListeners();
+            saveAutoButton.onClick.RemoveAllListeners();
+            loadAutoButton.onClick.RemoveAllListeners();
             restartButton.onClick.RemoveAllListeners();
             quitButton.onClick.RemoveAllListeners();
         }
@@ -107,17 +125,19 @@ namespace UnityRFramework.Sample.Storage
             }
         }
 
-        private async Task SaveAsync()
+        private async Task SaveAsync(bool auto)
         {
             if (!TryReadData(out StorageAcceptanceData data)) return;
-            StorageResult result = await storage.SaveAsync(CurrentSlot, data, CreateOptions());
+            StorageResult result = auto
+                ? await storage.SaveAutoAsync(data, CreateOptions())
+                : await storage.SaveAsync(CurrentSlot, data, CreateOptions());
             ShowResult("保存", result);
         }
 
-        private async Task LoadAsync()
+        private async Task LoadAsync(string slot)
         {
             StorageLoadResult<StorageAcceptanceData> result =
-                await storage.LoadAsync<StorageAcceptanceData>(CurrentSlot, CreateOptions());
+                await storage.LoadAsync<StorageAcceptanceData>(slot, CreateOptions());
             if (!result.Succeeded)
             {
                 ShowFailure("读取", result.Reason, result.Message);
@@ -129,7 +149,7 @@ namespace UnityRFramework.Sample.Storage
             coinsInput.text = result.Data.Coins.ToString();
             string source = result.RecoveredFromBackup ? "备份" : "主存档";
             SetStatus("读取成功，数据来自" + source, false);
-            AppendLog($"读取 {CurrentSlot}：{result.Data.PlayerName}，等级 {result.Data.Level}，金币 {result.Data.Coins}", false);
+            AppendLog($"读取 {slot}：{result.Data.PlayerName}，等级 {result.Data.Level}，金币 {result.Data.Coins}", false);
         }
 
         private async Task DeleteAsync()
@@ -151,7 +171,8 @@ namespace UnityRFramework.Sample.Storage
             for (int i = 0; i < slots.Count; i++)
             {
                 StorageSlotInfo slot = slots[i];
-                AppendLog($"{slot.SlotName}：{slot.Size} 字节，备份：{(slot.HasBackup ? "有" : "无")}", false);
+                string state = !slot.HasPrimary ? "仅剩备份" : slot.HasBackup ? "有备份" : "无备份";
+                AppendLog($"{slot.SlotName}：{slot.Size} 字节，{state}", false);
             }
             SetStatus("已列出 " + slots.Count + " 个槽位", false);
         }
@@ -204,22 +225,6 @@ namespace UnityRFramework.Sample.Storage
                 : $"恢复结果：{recovered.Reason} {recovered.Message}", !valid);
         }
 
-        private void DeleteKey()
-        {
-            InstallSaveKeyProvider provider = storage.ManagedSaveKeyProvider;
-            bool deleted = provider != null && provider.DeleteKey(KeyId);
-            SetStatus(deleted ? "测试密钥已删除" : "测试密钥不存在或未启用", !deleted);
-            AppendLog("删除密钥后，已有加密存档应返回“密钥不可用”。", false);
-        }
-
-        private void RecreateKey()
-        {
-            InstallSaveKeyProvider provider = storage.ManagedSaveKeyProvider;
-            bool created = provider != null && provider.EnsureKey(KeyId);
-            SetStatus(created ? "已生成新的测试密钥" : "测试密钥已存在", false);
-            AppendLog("新密钥不能解密使用旧密钥保存的数据，请重新保存。", false);
-        }
-
         private void Restart()
         {
             if (SceneManager.GetActiveScene().buildIndex != 0)
@@ -243,7 +248,6 @@ namespace UnityRFramework.Sample.Storage
                 CompressionMode = compressionToggle.isOn
                     ? StorageCompressionMode.GZip
                     : StorageCompressionMode.None,
-                KeyId = KeyId,
                 CreateBackup = true,
                 RecoverFromBackup = true
             };
@@ -302,12 +306,6 @@ namespace UnityRFramework.Sample.Storage
             logLines.Enqueue((error ? "[失败] " : "") + message);
             while (logLines.Count > 5) logLines.Dequeue();
             logText.text = string.Join("\n", logLines.ToArray());
-        }
-
-        private static string GetShortTypeName(string typeName)
-        {
-            int separator = typeName.LastIndexOf('.');
-            return separator < 0 ? typeName : typeName.Substring(separator + 1);
         }
 
         private static string ToChinese(StorageExceptionReason reason)

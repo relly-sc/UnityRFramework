@@ -35,6 +35,7 @@ namespace UnityRFramework.Tests
             resource.SetHelper(new ClipResourceHelper(clip));
             resource.InitializeAsync().GetAwaiter().GetResult();
             owner = new GameObject("BgmVolumeTest");
+            owner.AddComponent<AudioListener>();
             var helper = owner.AddComponent<DefaultAudioHelper>();
             module = RFrameworkModuleHost.Get<IAudioModule>();
             module.SetDependencies(resource, RFrameworkModuleHost.Get<IEventModule>(), RFrameworkModuleHost.Get<IPoolModule>());
@@ -109,10 +110,10 @@ namespace UnityRFramework.Tests
         public void PausedVolumeChangesApplyBeforeResume()
         {
             component.PlayBgm("paused-bgm", volume: 0.5f);
-            module.PauseBgm();
+            component.PauseBgm();
             component.BgmVolume = 0.4f;
             AssertVolume(0.2f);
-            module.ResumeBgm();
+            component.ResumeBgm();
             AssertVolume(0.2f);
         }
 
@@ -140,7 +141,7 @@ namespace UnityRFramework.Tests
         {
             int completions = 0;
             component.PlayBgm("fade-out", onComplete: () => completions++);
-            module.StopBgm(0.2f);
+            component.StopBgm(0.2f);
             component.BgmVolume = 0f;
             AssertVolume(0f);
             yield return null;
@@ -161,6 +162,71 @@ namespace UnityRFramework.Tests
             component.BgmVolume = 0f;
             yield return new WaitForSecondsRealtime(1.3f);
             Assert.AreEqual(1, completions);
+        }
+
+        [UnityTest]
+        public IEnumerator PausingDoesNotCompleteAndNaturalEndClearsPath()
+        {
+            int completed = 0;
+            component.PlayBgm("once", loop: false, onComplete: () => completed++);
+            component.PauseBgm();
+            yield return null;
+            yield return null;
+            Assert.AreEqual(0, completed);
+            component.ResumeBgm();
+            yield return new WaitForSecondsRealtime(1.4f);
+            Assert.AreEqual(1, completed);
+            Assert.IsNull(component.CurrentBgmAssetName);
+        }
+
+        [UnityTest]
+        public IEnumerator FinishedHandleCannotStopReusedSource()
+        {
+            AudioHandle old = component.PlaySfx("first");
+            yield return new WaitForSecondsRealtime(1.3f);
+            component.PlaySfx("second");
+            old.Stop();
+            Assert.IsTrue(source.transform.parent.Find("SFX_0").GetComponent<AudioSource>().isPlaying);
+        }
+
+        [Test]
+        public void MuteAndStopAllIncludePlayingSfxAndUi()
+        {
+            component.PlaySfx("effect", 0.5f);
+            component.PlayUI("ui", 0.4f);
+            var sfx = source.transform.parent.Find("SFX_0").GetComponent<AudioSource>();
+            var ui = source.transform.parent.Find("UI").GetComponent<AudioSource>();
+            component.Muted = true;
+            Assert.IsTrue(sfx.mute || sfx.volume == 0f);
+            Assert.IsTrue(ui.mute || ui.volume == 0f);
+            component.Muted = false;
+            Assert.IsFalse(sfx.mute || ui.mute);
+            Assert.AreEqual(0.5f, sfx.volume, 0.001f);
+            Assert.AreEqual(0.4f, ui.volume, 0.001f);
+            component.StopAll();
+            Assert.IsFalse(sfx.isPlaying || ui.isPlaying);
+        }
+
+        [UnityTest]
+        public IEnumerator LateCallbacksCannotStealOrStopReusedSources()
+        {
+            int count = 0;
+            AudioHandle old = component.PlaySfx("first", completeDelaySeconds: 0.8f, onComplete: () => count++);
+            yield return new WaitForSecondsRealtime(1.3f);
+            component.PlaySfx("second");
+            old.Stop();
+            Assert.IsTrue(source.transform.parent.Find("SFX_0").GetComponent<AudioSource>().isPlaying);
+            component.StopAllSfx();
+            yield return new WaitForSecondsRealtime(0.8f);
+            Assert.AreEqual(0, count);
+        }
+
+        [UnityTest]
+        public IEnumerator NaturalEndWithoutCallbackClearsPath()
+        {
+            component.PlayBgm("once", loop: false);
+            yield return new WaitForSecondsRealtime(1.4f);
+            Assert.IsNull(component.CurrentBgmAssetName);
         }
 
         [TestCase(-1f, 0f)]

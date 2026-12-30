@@ -37,6 +37,30 @@ class SamplesPackageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Sample.Unlisted"):
                 build_samples_package(Path(directory), self.files, self.manifest)
 
+    def test_standalone_ui_controls_and_tooltip_are_packaged_separately(self):
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            build_samples_package(output, self.files, self.manifest)
+            samples = output / "Samples~"
+            groups = {
+                "ColorPicker": ("Runtime/ColorPicker", "Runtime/ColorPlane", "Editor/ColorPickerMenu"),
+                "SoftKeyboard": ("Runtime/SoftKeyboard", "Editor/SoftKeyboardMenu"),
+                "VideoPlayer": ("Runtime/VideoPlayerPanel", "Editor/VideoPlayerMenu"),
+                "Carousel": ("Runtime/PagedCarousel", "Editor/CarouselMenu"),
+                "UI": ("Runtime/UI/PointerTooltip",),
+            }
+            for group, names in groups.items():
+                root = samples / f"Expansion.{group}"
+                for name in names:
+                    script = root / "Scripts" / (name + ".cs")
+                    self.assertTrue(script.is_file(), script)
+                    self.assertTrue(script.with_suffix(".cs.meta").is_file(), script)
+                    self.assertEqual([script], list(samples.rglob(script.name)))
+                self.assertTrue((root / "README.md").is_file())
+                self.assertFalse((root / "Tests").exists())
+                self.assertFalse((root / "Tests.meta").exists())
+                self.assertFalse(list(root.rglob("*.asmdef")))
+
     def test_importable_utilities_and_security_without_editor_tests(self):
         with TemporaryDirectory() as directory:
             output = Path(directory)

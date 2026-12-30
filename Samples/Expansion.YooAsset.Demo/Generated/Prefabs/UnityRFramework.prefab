@@ -1359,8 +1359,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   networkHelperTypeName: UnityRFramework.Runtime.TcpNetworkHelper
-  heartbeatInterval: 5
-  autoReconnect: 1
+  heartbeatInterval: 0
+  autoReconnect: 0
   reconnectInterval: 3
 --- !u!1 &6599281296634159993
 GameObject:
@@ -1587,8 +1587,6 @@ MonoBehaviour:
   defaultVersion: 1
   defaultCompressionMode: 0
   defaultProtectionMode: 0
-  defaultProtectionKeyId: SaveKey
-  automaticallyManageSaveKey: 1
   createBackupByDefault: 1
   recoverFromBackupByDefault: 1
 --- !u!1 &7513868666965301906

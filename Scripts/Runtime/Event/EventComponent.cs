@@ -61,6 +61,9 @@ namespace UnityRFramework.Runtime
             return eventModule.Count<T>();
         }
 
+        /// <inheritdoc cref="IEventModule.Check{T}"/>
+        public bool Check<T>(System.Action<T> handler) => eventModule.Check(handler);
+
         /// <inheritdoc cref="IEventModule.Subscribe{T}"/>
         public void Subscribe<T>(System.Action<T> handler)
         {

@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Security.Cryptography;
 using UnityEditor;
 using UnityEngine;
 
@@ -59,22 +58,7 @@ namespace UnityRFramework.Editor
                 return false;
             }
 
-            byte[] key = new byte[32];
-            byte[] offsetBytes = new byte[1];
-            using (RandomNumberGenerator random = RandomNumberGenerator.Create())
-            {
-                random.GetBytes(key);
-                random.GetBytes(offsetBytes);
-            }
-
-            string directory = Path.GetDirectoryName(assetPath);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            File.WriteAllBytes(assetPath, Runtime.ConfigKeyFile.Encode(key, offsetBytes[0]));
-            Array.Clear(key, 0, key.Length);
+            ProjectKeyFileWriter.WriteContentKey(assetPath, replace);
             AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
             Selection.activeObject = AssetDatabase.LoadAssetAtPath<TextAsset>(assetPath);
             Debug.Log($"Config 密钥文件已生成：{assetPath}");

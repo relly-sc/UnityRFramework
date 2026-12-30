@@ -363,6 +363,23 @@ namespace UnityRFramework.Editor.Tests
             Assert.IsEmpty(resourceHelper.ReleasedLocations);
         }
 
+        [Test]
+        public void ClosingExternalFormDuringUpdateIsReentrantAndKeepsNextUpdate()
+        {
+            var first = new FakeUIForm("First", 10, false);
+            var next = new FakeUIForm("Next", 20, false);
+            int updates = 0;
+            first.Updating = () => uiModule.CloseUIForm("First");
+            first.Closing = () => uiModule.CloseUIForm("First");
+            next.Updating = () => updates++;
+            uiModule.RegisterUIForm("First", first);
+            uiModule.RegisterUIForm("Next", next);
+            RFrameworkModuleHost.Tick(0.01f, 0.01f);
+            Assert.AreEqual(1, first.CloseCount);
+            Assert.Zero(uiHelper.ReleaseCount);
+            Assert.AreEqual(1, updates);
+        }
+
         private static IEnumerator WaitForTask(Task task)
         {
             DateTime deadline = DateTime.UtcNow.AddSeconds(10);
@@ -558,6 +575,8 @@ namespace UnityRFramework.Editor.Tests
             public int CloseCount { get; private set; }
 
             public bool ThrowOnClose { get; set; }
+            public Action Closing;
+            public Action Updating;
 
             public void OnInit(object userData)
             {
@@ -584,6 +603,7 @@ namespace UnityRFramework.Editor.Tests
             {
                 IsOpened = false;
                 CloseCount++;
+                if (CloseCount == 1) Closing?.Invoke();
                 if (ThrowOnClose)
                 {
                     throw new InvalidOperationException("Close failed for test.");
@@ -592,6 +612,7 @@ namespace UnityRFramework.Editor.Tests
 
             public void OnUpdate(float elapseSeconds, float realElapseSeconds)
             {
+                Updating?.Invoke();
             }
         }
     }

@@ -15,8 +15,11 @@ namespace UnityRFramework.Runtime
     /// 生产环境建议切换为 Expansion 层的 YooAssetResourceHelper。
     /// </summary>
     [UnityEngine.Scripting.Preserve]
-    public sealed class DefaultResourceHelper : ResourceHelperBase
+    public sealed class DefaultResourceHelper : ResourceHelperBase, RFramework.IResourceLocationNormalizer
     {
+        /// <inheritdoc/>
+        public string NormalizeLocation(string location) => location?.StripExtension();
+
         /// <summary>
         /// 已加载资源路径 → 对象引用映射，用于 ReleaseAsset 释放。
         /// </summary>

@@ -101,7 +101,7 @@ namespace UnityRFramework.Editor
             ConfigPipelineOptions options = settings.Options ?? new ConfigPipelineOptions();
             HashSet<string> includedPaths = CollectIncludedAssetPaths(context, result.Warnings);
             HashSet<string> reportedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
+            bool hasPlainConfig = false;
             foreach (string rawPath in includedPaths)
             {
                 string path = NormalizeAssetPath(rawPath);
@@ -109,13 +109,23 @@ namespace UnityRFramework.Editor
                     || !IsProjectAsset(path)
                     || AssetDatabase.IsValidFolder(path)
                     || IsAllowed(path, settings.LeakCheckAllowedPaths)
-                    || !TryGetLeakReason(path, options, out string reason)
                     || !reportedPaths.Add(path))
                 {
                     continue;
                 }
 
-                result.Findings.Add(new ConfigLeakFinding(path, reason));
+                if (path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                    && IsWithin(path, options.ConfigOutputDirectory))
+                    hasPlainConfig = true;
+                if (TryGetLeakReason(path, options, out string reason))
+                    result.Findings.Add(new ConfigLeakFinding(path, reason));
+            }
+
+            string jsonRoot = NormalizeAssetPath(options.ConfigOutputDirectory)?.TrimEnd('/') + "/Json";
+            if (settings.ExportConfig && options.ConfigBinaryProtection != RFramework.ConfigProtectionMode.None
+                && (hasPlainConfig || IsResourcesAsset(jsonRoot) || IsWithin(jsonRoot, "Assets/StreamingAssets")))
+            {
+                result.Warnings.Add($"Config 已启用加密，但明文 JSON 可能随包分发：{jsonRoot}。请检查输出目录和资源收集规则，构建不会删除 JSON。");
             }
 
             result.Findings.Sort(

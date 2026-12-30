@@ -145,6 +145,21 @@ namespace UnityRFramework.Runtime
                 assetName, volume, completeDelaySeconds, onComplete, ct);
         }
 
+        /// <inheritdoc cref="IAudioModule.PauseBgm"/>
+        public void PauseBgm() => audioModule.PauseBgm();
+
+        /// <inheritdoc cref="IAudioModule.ResumeBgm"/>
+        public void ResumeBgm() => audioModule.ResumeBgm();
+
+        /// <inheritdoc cref="IAudioModule.StopBgm"/>
+        public void StopBgm(float fadeOutSeconds = 0f) => audioModule.StopBgm(fadeOutSeconds);
+
+        /// <inheritdoc cref="IAudioModule.StopAllSfx"/>
+        public void StopAllSfx() => audioModule.StopAllSfx();
+
+        /// <inheritdoc cref="IAudioModule.StopAll"/>
+        public void StopAll() => audioModule.StopAll();
+
         /// <summary>同步播放 Resources 中的 UI 音效。</summary>
         /// <param name="assetName">音频资源路径。</param>
         /// <param name="volume">音量倍率。</param>
@@ -184,9 +199,7 @@ namespace UnityRFramework.Runtime
             }
 
             IResourceModule resourceModule = RFrameworkModuleHost.Get<IResourceModule>();
-            IEventModule eventModule = RFrameworkModuleHost.Get<IEventModule>();
-            IPoolModule poolModule = RFrameworkModuleHost.Get<IPoolModule>();
-            audioModule.SetDependencies(resourceModule, eventModule, poolModule);
+            audioModule.SetDependencies(resourceModule);
 
             AudioHelperBase audioHelper = ComponentFactory.Create<AudioHelperBase>(audioHelperTypeName, null);
             if (audioHelper != null)

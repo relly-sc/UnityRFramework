@@ -4,7 +4,7 @@
 
 | 运行时目录 | 用途 | 脚本 | 使用方式 |
 | --- | --- | --- | --- |
-| `Scene` | 三维模型展示 | `OrbitCameraController.cs` | 挂到相机上，通过 `Focus` 指定环绕目标。使用 Unity 传统输入接口处理鼠标和触摸。 |
+| `Scene` | 三维模型展示 | `OrbitCameraController.cs` | 挂到相机上，通过 `Focus` 指定环绕目标。支持鼠标操作、单指旋转和双指缩放。 |
 | `Scene` | 物体朝向 | `Billboard.cs` | 挂到需要朝向目标的物体上，未指定目标时面向主相机。 |
 | `UI` | 界面拖拽 | `UGUIDrag.cs` | 挂到 UGUI 拖动区域，可限制目标不超出父容器。 |
 | `UI` | 键盘焦点 | `TabFocusNavigator.cs` | 挂到控件容器，使用 Tab 或 Shift+Tab 切换焦点。动态增删控件后调用 `MarkDirty()`。 |
@@ -16,6 +16,13 @@
 | `Inspector` | 面板只读字段 | `ReadOnlyAttribute.cs`、`ReadOnlyDrawer.cs` | 在序列化字段上使用 `[UnityRFramework.Runtime.ReadOnly]`。两个文件配套使用，绘制器须留在 `Editor` 目录。仅限制面板编辑。 |
 | `Messaging` | 小型场景消息 | `Messenger.cs` | 用 `Subscribe`、`Publish`、`Unsubscribe` 订阅、发送和取消订阅。同一消息名保持相同参数类型。跨模块业务事件仍使用框架事件模块。 |
 | `Platform` | Windows 程序启动 | `WindowsProcessLauncher.cs` | 通过 `TryLaunch` 启动受信任的程序，失败时检查错误信息。通过 `GetArguments` 读取当前进程的启动参数。 |
+
+## 输入兼容
+
+鼠标工具、窗口点击、键盘焦点和环绕相机在仅启用新版输入时使用 Unity Input System。
+环绕相机随组件启停配对启用和释放增强触摸支持。只用旧输入或启用双输入时沿用传统接口，
+不要求安装新包。若自行迁入自定义程序集，仅新版输入的项目需引用 `Unity.InputSystem`。
+业务场景仍需自行配置匹配的 UGUI 事件系统。
 
 ## 从旧版核心升级
 

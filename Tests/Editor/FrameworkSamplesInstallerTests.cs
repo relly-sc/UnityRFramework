@@ -231,6 +231,15 @@ namespace UnityRFramework.Editor.Tests
         }
 
         [Test]
+        public void ReimportIncludesOnlySelectedAndMissingSamples()
+        {
+            Assert.IsTrue(FrameworkSamplesInstaller.ShouldImport(true, true, true));
+            Assert.IsFalse(FrameworkSamplesInstaller.ShouldImport(false, true, true));
+            Assert.IsTrue(FrameworkSamplesInstaller.ShouldImport(false, true, false));
+            Assert.IsFalse(FrameworkSamplesInstaller.ShouldImport(true, false, true));
+        }
+
+        [Test]
         public void PreviousImport_RequiresExplicitOverwriteAndDoesNotDeleteUserFiles()
         {
             string root = Path.Combine(Path.GetTempPath(), "FrameworkSamplesTests", Guid.NewGuid().ToString("N"));

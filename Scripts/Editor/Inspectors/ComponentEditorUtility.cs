@@ -161,7 +161,7 @@ namespace UnityRFramework.Editor
             else if (component is Runtime.NetworkComponent networkComponent)
             {
                 DrawValue("Network Channels", networkComponent.ChannelCount.ToString());
-                RFramework.INetworkChannel channel = networkComponent.DefaultChannel;
+                RFramework.INetworkChannel channel = networkComponent.ExistingDefaultChannel;
                 DrawValue("Default Connected", FormatBoolean(channel != null && channel.IsConnected));
                 DrawValue("Default Channel", channel != null ? channel.Name : "None");
                 DrawValue("Remote Endpoint", channel != null && !string.IsNullOrEmpty(channel.CurrentIP)

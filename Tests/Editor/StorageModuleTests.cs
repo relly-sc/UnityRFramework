@@ -1,13 +1,16 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using RFramework;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityRFramework.Runtime;
 
 namespace UnityRFramework.Editor.Tests
@@ -46,6 +49,11 @@ namespace UnityRFramework.Editor.Tests
                 frameworkPrefabPaths.Add(path);
                 GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                 Assert.NotNull(prefab, path);
+                foreach (Transform child in prefab.GetComponentsInChildren<Transform>(true))
+                {
+                    Assert.Zero(GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(child.gameObject),
+                        path + ": " + child.name);
+                }
                 Assert.AreEqual(
                     0,
                     prefab.GetComponents<StorageComponent>().Length,
@@ -87,13 +95,6 @@ namespace UnityRFramework.Editor.Tests
                     (int)StorageProtectionMode.None,
                     serialized.FindProperty("defaultProtectionMode").enumValueIndex,
                     path);
-                Assert.AreEqual(
-                    InstallSaveKeyProvider.DefaultKeyId,
-                    serialized.FindProperty("defaultProtectionKeyId").stringValue,
-                    path);
-                Assert.IsTrue(
-                    serialized.FindProperty("automaticallyManageSaveKey").boolValue,
-                    path);
                 Assert.IsTrue(
                     serialized.FindProperty("createBackupByDefault").boolValue,
                     path);
@@ -115,10 +116,26 @@ namespace UnityRFramework.Editor.Tests
             Assert.IsTrue(File.ReadAllText("Assets/UnityRFramework/Tools~/SamplesPackage.json")
                 .Contains("\"displayName\": \"Sample.Storage\""));
 
-            string source = File.ReadAllText(
-                root + "/Scripts/Runtime/StorageAcceptanceController.cs");
-            StringAssert.Contains("SaveKey.SampleStorage", source);
-            StringAssert.Contains("sample-slot-", source);
+            const string path = root + "/GameAssets/Scenes/StorageAcceptance.unity";
+            Scene scene = SceneManager.GetSceneByPath(path);
+            bool opened = !scene.isLoaded;
+            if (opened) scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+            try
+            {
+                var objects = scene.GetRootGameObjects()
+                    .SelectMany(go => go.GetComponentsInChildren<MonoBehaviour>(true)).ToArray();
+                var storage = new SerializedObject(objects.OfType<StorageComponent>().Single());
+                Assert.AreEqual("SampleStorage", storage.FindProperty("storageDirectoryName").stringValue);
+                Assert.AreEqual((int)StorageProtectionMode.None, storage.FindProperty("defaultProtectionMode").intValue);
+                var controller = new SerializedObject(objects.Single(c =>
+                    c != null && c.GetType().Name == "StorageAcceptanceController"));
+                foreach (string field in new[] { "saveAutoButton", "loadAutoButton", "encryptionToggle" })
+                    Assert.IsNotNull(controller.FindProperty(field).objectReferenceValue, field);
+            }
+            finally
+            {
+                if (opened) EditorSceneManager.CloseScene(scene, true);
+            }
         }
 
         [TearDown]
@@ -186,7 +203,7 @@ namespace UnityRFramework.Editor.Tests
         [TestCase(true, -2)]
         public void BusinessInvalidPrimaryCanReadBackupWithoutChangingEitherFile(bool protect, int backupNumber)
         {
-            module.SetDataProtector(new DefaultDataProtector(new TestKeyProvider("SaveKey", CreateKey(7))));
+            module.SetDataProtector(new DefaultDataProtector(new TestKeyProvider(StorageOptions.DefaultKeyId, CreateKey(7))));
             var options = new StorageOptions
             {
                 ProtectionMode = protect ? StorageProtectionMode.EncryptedAndAuthenticated : StorageProtectionMode.None,
@@ -219,7 +236,7 @@ namespace UnityRFramework.Editor.Tests
         [Test]
         public void ExplicitBackupUsesFullPipelineAndMigrationEvenWhenAutomaticRecoveryIsDisabled()
         {
-            module.SetDataProtector(new DefaultDataProtector(new TestKeyProvider("SaveKey", CreateKey(17))));
+            module.SetDataProtector(new DefaultDataProtector(new TestKeyProvider(StorageOptions.DefaultKeyId, CreateKey(17))));
             var options = new StorageOptions
             {
                 ProtectionMode = StorageProtectionMode.EncryptedAndAuthenticated,
@@ -288,7 +305,7 @@ namespace UnityRFramework.Editor.Tests
         public void UnavailablePrimaryKeyDoesNotSilentlyUseBackupWithAnOlderAvailableKey()
         {
             var options = new StorageOptions { ProtectionMode = StorageProtectionMode.EncryptedAndAuthenticated };
-            var oldProtector = new DefaultDataProtector(new TestKeyProvider("SaveKey", CreateKey(3)));
+            var oldProtector = new DefaultDataProtector(new TestKeyProvider(StorageOptions.DefaultKeyId, CreateKey(3)));
             module.SetDataProtector(oldProtector);
             Await(module.SaveAsync("key-change", new SaveData(1, "backup"), options));
             module.SetDataProtector(new DefaultDataProtector(new TestKeyProvider("NewKey", CreateKey(5))));
@@ -306,6 +323,29 @@ namespace UnityRFramework.Editor.Tests
             CollectionAssert.AreEqual(primary, helper.GetCurrent("key-change"));
             CollectionAssert.AreEqual(backup, helper.GetBackup("key-change"));
             Assert.IsTrue(Await(module.LoadBackupAsync<SaveData>("key-change", options)).Succeeded);
+        }
+
+        [Test]
+        public void ProjectKeyDoesNotAcceptLegacyCiphertextOrFallBackToReadableBackup()
+        {
+            var project = new DefaultDataProtector(new ProjectSaveKeyProvider(ProjectSaveKeyProvider.GenerateFile()));
+            var options = new StorageOptions { ProtectionMode = StorageProtectionMode.EncryptedAndAuthenticated };
+            module.SetDataProtector(project);
+            Assert.IsTrue(Await(module.SaveAsync("upgrade", new SaveData(1, "backup"), options)).Succeeded);
+            options.KeyId = "SaveKey";
+            module.SetDataProtector(new DefaultDataProtector(new TestKeyProvider("SaveKey", CreateKey(5))));
+            Assert.IsTrue(Await(module.SaveAsync("upgrade", new SaveData(2, "legacy"), options)).Succeeded);
+            byte[] primary = (byte[])helper.GetCurrent("upgrade").Clone();
+            byte[] backup = (byte[])helper.GetBackup("upgrade").Clone();
+
+            module.SetDataProtector(project);
+            options.KeyId = ProjectSaveKeyProvider.KeyId;
+            Assert.AreEqual(StorageExceptionReason.KeyUnavailable,
+                Await(module.LoadAsync<SaveData>("upgrade", options)).Reason);
+            Assert.AreEqual(0, helper.BackupReads);
+            Assert.IsTrue(Await(module.LoadBackupAsync<SaveData>("upgrade", options)).Succeeded);
+            CollectionAssert.AreEqual(primary, helper.GetCurrent("upgrade"));
+            CollectionAssert.AreEqual(backup, helper.GetBackup("upgrade"));
         }
 
         [TestCase(StorageExceptionReason.NotFound)]
@@ -595,6 +635,37 @@ namespace UnityRFramework.Editor.Tests
         }
 
         [Test]
+        public void LegacyReaderConvertsBeforeDeserializationWithoutSilentDowngrade()
+        {
+            var options = new StorageOptions
+            {
+                ProtectionMode = StorageProtectionMode.EncryptedAndAuthenticated,
+                CompressionMode = StorageCompressionMode.GZip
+            };
+            module.SetDataProtector(new DefaultDataProtector(new TestKeyProvider(StorageOptions.DefaultKeyId, CreateKey(71))));
+            Await(module.SaveAsync("old", new SaveData(1, "old"), options));
+            Await(module.SaveAsync("old", new SaveData(2, "old"), options));
+            module.SetSerializer(new FailingSerializer());
+            var reader = new LegacyReader();
+            Assert.AreEqual(StorageExceptionReason.SerializationFailed,
+                Await(module.LoadAsync("old", options, reader)).Reason);
+            Assert.AreEqual(0, reader.Reads);
+            options.Version = 2;
+            int previousReads = helper.BackupReads;
+            Assert.AreEqual(StorageExceptionReason.MigrationFailed,
+                Await(module.LoadAsync<SaveData>("old", options)).Reason);
+            Assert.AreEqual(StorageExceptionReason.MigrationFailed,
+                Await(module.LoadAsync("old", options, new IncrementMigration())).Reason);
+            Assert.AreEqual(previousReads, helper.BackupReads);
+            Assert.AreEqual(12, Await(module.LoadAsync("old", options, reader)).Data.Number);
+            Assert.AreEqual(11, Await(module.LoadBackupAsync("old", options, reader)).Data.Number);
+            reader.Fail = true;
+            var failed = Await(module.LoadAsync("old", options, reader));
+            Assert.AreEqual(StorageExceptionReason.MigrationFailed, failed.Reason);
+            Assert.AreEqual(3, reader.Reads);
+        }
+
+        [Test]
         public void OlderSaveRequiresAndUsesMigration()
         {
             Await(module.SaveAsync(
@@ -684,6 +755,59 @@ namespace UnityRFramework.Editor.Tests
         }
 
         [Test]
+        public void RecoveryPreservesLastGoodBackupAcrossFailedWriteAndResumesRotation()
+        {
+            Await(module.SaveAsync("slot", new SaveData(1, "valid")));
+            Await(module.SaveAsync("slot", new SaveData(2, "broken")));
+            helper.Corrupt("slot");
+            Assert.IsTrue(Await(module.LoadAsync<SaveData>("slot")).RecoveredFromBackup);
+            helper.FailWrites = true;
+            Assert.IsFalse(Await(module.SaveAsync("slot", new SaveData(3, "retry"))).Succeeded);
+            helper.FailWrites = false;
+            Assert.IsTrue(Await(module.SaveAsync("slot", new SaveData(4, "recovered"))).Succeeded);
+            var backup = Await(module.LoadBackupAsync<SaveData>("slot"));
+            Assert.IsTrue(backup.Succeeded, backup.Message);
+            Assert.AreEqual(1, backup.Data.Number);
+            Assert.IsTrue(Await(module.SaveAsync("slot", new SaveData(5, "next"))).Succeeded);
+            Assert.AreEqual(4, Await(module.LoadBackupAsync<SaveData>("slot")).Data.Number);
+        }
+
+        [TestCase(".bak")]
+        [TestCase(".bak.previous")]
+        public void MissingPrimaryStillListsAndLoadsBackup(string suffix)
+        {
+            string root = Path.Combine(Path.GetTempPath(), "UnityRFrameworkStorageTests", Guid.NewGuid().ToString("N"));
+            var owner = new GameObject("BackupOnlyTest");
+            try
+            {
+                var files = owner.AddComponent<DefaultStorageHelper>();
+                files.Initialize(root);
+                module.SetHelper(files);
+                Await(module.SaveAsync("slot.1", new SaveData(1, "valid")));
+                string primary = Path.Combine(root, "slot.1.save");
+                File.Move(primary, primary + suffix);
+                File.WriteAllBytes(primary + ".tmp", new byte[] { 1 });
+                var slots = Await(module.GetSlotsAsync());
+                Assert.AreEqual(1, slots.Count);
+                Assert.AreEqual("slot.1", slots[0].SlotName);
+                Assert.IsTrue(slots[0].HasBackup);
+                Assert.IsFalse(slots[0].HasPrimary);
+                Assert.AreEqual(new FileInfo(primary + suffix).Length, slots[0].Size);
+                Assert.IsTrue(Await(module.LoadAsync<SaveData>("slot.1")).RecoveredFromBackup);
+                Assert.IsFalse(File.Exists(primary));
+                Assert.IsTrue(Await(module.SaveAsync("slot.1", new SaveData(3, "new"))).Succeeded);
+                Assert.AreEqual(1, Await(module.GetSlotsAsync()).Count);
+                Assert.IsTrue(Await(module.GetSlotsAsync())[0].HasPrimary);
+                Assert.AreEqual(1, Await(module.LoadBackupAsync<SaveData>("slot.1")).Data.Number);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(owner);
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
+        [Test]
         public void DefaultFileHelperCreatesAndReadsBackup()
         {
             string root = Path.Combine(Path.GetTempPath(), "UnityRFrameworkStorageTests", Guid.NewGuid().ToString("N"));
@@ -705,6 +829,39 @@ namespace UnityRFramework.Editor.Tests
             finally
             {
                 UnityEngine.Object.DestroyImmediate(gameObject);
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void InterruptedUnbackedWriteUsesLastCommittedSaveOnRestart(bool committed)
+        {
+            string root = Path.Combine(Path.GetTempPath(), "UnityRFrameworkStorageTests", Guid.NewGuid().ToString("N"));
+            var owner = new GameObject("StorageRollbackTest");
+            try
+            {
+                var files = owner.AddComponent<DefaultStorageHelper>();
+                files.Initialize(root);
+                var token = CancellationToken.None;
+                Await(files.WriteAtomicAsync("slot", new byte[] { 1 }, false, token));
+                string path = Path.Combine(root, "slot.save");
+                File.WriteAllBytes(path + ".tmp", new byte[] { 2 });
+                File.Move(path, path + ".rollback");
+                if (committed) File.Move(path + ".tmp", path);
+
+                files.Initialize(root);
+                Assert.IsTrue(Await(files.ExistsAsync("slot", token)));
+                Assert.AreEqual(1, Await(files.GetSlotsAsync(token)).Count);
+                Assert.AreEqual(committed ? 2 : 1, Await(files.ReadAsync("slot", false, token))[0]);
+                Await(files.WriteAtomicAsync("slot", new byte[] { 3 }, true, token));
+                Assert.AreEqual(committed ? 2 : 1, Await(files.ReadAsync("slot", true, token))[0]);
+                Await(files.DeleteAsync("slot", token));
+                Assert.IsEmpty(Directory.GetFiles(root));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(owner);
                 if (Directory.Exists(root)) Directory.Delete(root, true);
             }
         }
@@ -781,7 +938,7 @@ namespace UnityRFramework.Editor.Tests
                 module.SetHelper(fileHelper);
                 Utility.Json.SetJsonHelper(new DefaultJsonHelper());
                 module.SetSerializer(new JsonStorageSerializer());
-                module.SetDataProtector(new DefaultDataProtector(new TestKeyProvider("SaveKey", CreateKey(23))));
+                module.SetDataProtector(new DefaultDataProtector(new TestKeyProvider(StorageOptions.DefaultKeyId, CreateKey(23))));
                 var options = new StorageOptions
                 {
                     ProtectionMode = protect ? StorageProtectionMode.EncryptedAndAuthenticated : StorageProtectionMode.None,
@@ -844,6 +1001,25 @@ namespace UnityRFramework.Editor.Tests
                 DeserializeCalls++;
                 string[] parts = Encoding.UTF8.GetString(data).Split(new[] { '\n' }, 2);
                 return (T)(object)new SaveData(int.Parse(parts[0]), parts[1]);
+            }
+        }
+
+        private sealed class LegacyReader : IStorageLegacyReader<SaveData>
+        {
+            public int Reads;
+            public bool Fail;
+
+            public SaveData DeserializeLegacy(IStorageSerializer serializer, byte[] data, int fromVersion)
+            {
+                Reads++;
+                if (Fail || fromVersion != 1) throw new InvalidDataException();
+                return new SaveData(int.Parse(Encoding.UTF8.GetString(data).Split('\n')[0]), "converted");
+            }
+
+            public SaveData Migrate(SaveData data, int fromVersion, int targetVersion)
+            {
+                data.Number += 10;
+                return data;
             }
         }
 

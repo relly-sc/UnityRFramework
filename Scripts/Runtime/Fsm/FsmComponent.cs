@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using RFramework;
 using UnityEngine;
 
@@ -18,6 +19,7 @@ namespace UnityRFramework.Runtime
         /// 有限状态机模块引用，由 Awake 从 RFrameworkModuleHost 获取并缓存。
         /// </summary>
         private IFsmModule fsmModule;
+        private readonly HashSet<IFsm> owned = new HashSet<IFsm>();
 
         /// <summary>
         /// 获取当前活跃的 FSM 实例总数。
@@ -36,13 +38,23 @@ namespace UnityRFramework.Runtime
         /// <inheritdoc cref="IFsmModule.CreateFsm{TOwner}"/>
         public IFsm CreateFsm<TOwner>(TOwner owner, params IFsmState[] states) where TOwner : class
         {
-            return fsmModule.CreateFsm(owner, states);
+            IFsm fsm = fsmModule.CreateFsm(owner, states);
+            owned.Add(fsm);
+            return fsm;
         }
 
         /// <inheritdoc cref="IFsmModule.DestroyFsm"/>
         public bool DestroyFsm(IFsm fsm)
         {
+            owned.Remove(fsm);
             return fsmModule.DestroyFsm(fsm);
+        }
+
+        /// <summary>请求销毁本组件创建的所有业务状态机，下一轮更新完成清理，不影响 Procedure 内部状态机。</summary>
+        public void DestroyAllFsms()
+        {
+            foreach (IFsm fsm in owned) fsmModule.DestroyFsm(fsm);
+            owned.Clear();
         }
     }
 }

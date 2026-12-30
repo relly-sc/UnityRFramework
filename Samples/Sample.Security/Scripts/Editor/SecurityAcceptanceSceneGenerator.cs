@@ -3,7 +3,6 @@
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using UnityRFramework.Editor;
@@ -112,7 +111,7 @@ namespace UnityRFramework.Sample.Security.Editor
             GameObject cameraObject = new GameObject("Main Camera", typeof(Camera), typeof(AudioListener));
             cameraObject.tag = "MainCamera";
             cameraObject.transform.position = new Vector3(0, 0, -10);
-            new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
+            SampleSceneAssets.CreateEventSystem();
         }
 
         private static Font BuiltinFont => Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");

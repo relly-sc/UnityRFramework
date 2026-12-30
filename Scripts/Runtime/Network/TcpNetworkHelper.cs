@@ -195,7 +195,7 @@ namespace UnityRFramework.Runtime
         }
 
         /// <inheritdoc/>
-        public override void Update()
+        public override void Poll()
         {
             // 处理接收队列中的消息（主线程）
             int processed = 0;

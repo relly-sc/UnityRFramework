@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.EventSystems;
 
 namespace UnityRFramework.Editor
 {
@@ -9,6 +10,12 @@ namespace UnityRFramework.Editor
     public sealed class SampleSceneAssets
     {
         private const string FrameworkPrefabGuid = "ba31de88eaaac7a4b9f0b424190d48c1";
+
+        /// <summary>为新示例场景创建与项目输入后端匹配的 UGUI 事件系统。</summary>
+        public static GameObject CreateEventSystem()
+        {
+            return new GameObject("EventSystem", typeof(EventSystem), SampleSceneInputProcessor.ModuleType);
+        }
 
         /// <summary>示例在 Assets 下的可写根目录。</summary>
         public string Root { get; }

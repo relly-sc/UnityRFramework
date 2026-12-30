@@ -204,7 +204,6 @@ namespace UnityRFramework.Editor
                 return;
             }
 
-            settings.TryMigrateOfficialDemoPath();
 
             if (string.IsNullOrWhiteSpace(settings.EntryTypeName))
             {
@@ -246,7 +245,6 @@ namespace UnityRFramework.Editor
                     null);
             }
 
-            settings.TryMigrateOfficialDemoPath();
 
             if (string.IsNullOrWhiteSpace(settings.EntryTypeName))
             {

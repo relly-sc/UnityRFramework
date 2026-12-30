@@ -24,14 +24,14 @@ namespace UnityRFramework.Runtime
         /// </summary>
         [SerializeField]
         [Tooltip("心跳间隔（秒）。0 表示不发送心跳。")]
-        private float heartbeatInterval = 5f;
+        private float heartbeatInterval;
 
         /// <summary>
         /// 是否启用自动重连。
         /// </summary>
         [SerializeField]
         [Tooltip("是否启用自动重连。")]
-        private bool autoReconnect = true;
+        private bool autoReconnect;
 
         /// <summary>
         /// 重连间隔（秒）。
@@ -48,11 +48,33 @@ namespace UnityRFramework.Runtime
         // ====== 内置属性 ======
 
         /// <summary>
-        /// 获取默认通道。未创建任何通道时返回 null。
+        /// 首次使用时创建并配置默认通道。仅查看状态请使用 ExistingDefaultChannel。
         /// </summary>
-        public INetworkChannel DefaultChannel
+        public INetworkChannel DefaultChannel => networkModule == null ? null : GetOrCreateDefaultChannel();
+
+        /// <summary>只读取已创建的默认通道，不触发初始化。</summary>
+        public INetworkChannel ExistingDefaultChannel => networkModule?.GetChannel("Default");
+
+        private NetworkHelperBase defaultHelper;
+
+        private INetworkChannel GetOrCreateDefaultChannel()
         {
-            get { return networkModule?.DefaultChannel; }
+            INetworkChannel channel = ExistingDefaultChannel;
+            if (channel != null) return channel;
+            if (defaultHelper == null)
+            {
+                defaultHelper = ComponentFactory.Create<NetworkHelperBase>(networkHelperTypeName, null);
+                if (defaultHelper == null)
+                    throw new RFrameworkException($"Network helper '{networkHelperTypeName}' could not be created.");
+                defaultHelper.transform.SetParent(transform, false);
+            }
+
+            channel = networkModule.CreateChannel("Default");
+            channel.HeartbeatInterval = heartbeatInterval;
+            channel.AutoReconnect = autoReconnect;
+            channel.ReconnectInterval = reconnectInterval;
+            channel.SetHelper(defaultHelper);
+            return channel;
         }
 
         /// <summary>
@@ -78,25 +100,6 @@ namespace UnityRFramework.Runtime
             IEventModule eventModule = RFrameworkModuleHost.Get<IEventModule>();
             ITimerModule timerModule = RFrameworkModuleHost.Get<ITimerModule>();
             networkModule.SetDependencies(eventModule, timerModule);
-
-            // 创建默认通道并配置
-            INetworkChannel defaultChannel = networkModule.CreateChannel("Default");
-            defaultChannel.HeartbeatInterval = heartbeatInterval;
-            defaultChannel.AutoReconnect = autoReconnect;
-            defaultChannel.ReconnectInterval = reconnectInterval;
-
-            NetworkHelperBase helper = ComponentFactory.Create<NetworkHelperBase>(networkHelperTypeName, null);
-            if (helper != null)
-            {
-                defaultChannel.SetHelper(helper);
-                helper.transform.SetParent(transform);
-            }
-            else
-            {
-                Log.Error(
-                    "NetworkComponent: Helper type '{0}' is null. Provide a real INetworkHelper implementation.",
-                    networkHelperTypeName);
-            }
         }
 
         // ====== 多通道管理 ======
@@ -108,7 +111,7 @@ namespace UnityRFramework.Runtime
         /// <returns>通道实例。</returns>
         public INetworkChannel CreateChannel(string name)
         {
-            return networkModule.CreateChannel(name);
+            return name == "Default" ? DefaultChannel : networkModule.CreateChannel(name);
         }
 
         /// <summary>

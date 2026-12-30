@@ -28,7 +28,8 @@ namespace UnityRFramework.Editor
             public string[] plannedSamples;
             public string[] approvedPackages;
             public bool import;
-            public bool overwrite;
+            public string[] importNames;
+            public string[] approvedImports;
             public bool packagesRequested;
         }
 
@@ -77,12 +78,10 @@ namespace UnityRFramework.Editor
                     throw new InvalidOperationException("Samples 包中未找到：" + definition.name);
             var installed = PackageInfo.GetAllRegisteredPackages();
             CheckMigration(catalog, available, plan, import, installed);
-            if (import && !overwrite)
-                foreach (var definition in plan)
-                {
-                    var sample = available.First(s => s.displayName == definition.name);
-                    EnsureNoPreviousImports(sample.importPath);
-                }
+            CheckAssemblyPrerequisites(plan);
+            var importNames = new List<string>();
+            var oldDependencies = new List<string>();
+            var approvedImports = new List<string>();
             var changes = new List<FrameworkPackageDependency>();
             var lines = new List<string>();
             foreach (var dependency in catalog.GetPackages(plan))
@@ -99,15 +98,25 @@ namespace UnityRFramework.Editor
                 foreach (var definition in plan)
                 {
                     Sample sample = available.First(s => s.displayName == definition.name);
-                    if (!sample.isImported || overwrite)
-                        lines.Add((sample.isImported ? "覆盖导入：" : "导入：") + definition.name);
+                    string[] existing = ExistingImports(sample.importPath);
+                    bool direct = selected.Contains(definition.name);
+                    if (!ShouldImport(direct, overwrite, sample.isImported)) continue;
+                    if (direct && !overwrite) EnsureNoPreviousImports(sample.importPath);
+                    if (!direct && existing.Length != 0) oldDependencies.AddRange(existing);
+                    importNames.Add(definition.name);
+                    approvedImports.AddRange(existing);
+                    lines.Add((existing.Length != 0 ? "覆盖导入：" : "导入：") + definition.name);
                 }
+
+                if (oldDependencies.Count != 0 && !EditorUtility.DisplayDialog("确认更新旧版依赖",
+                    "下列依赖需要更新，旧目录可能被删除。请先备份本地改动。\n" + string.Join("\n", oldDependencies),
+                    "同意更新这些依赖", "取消安装")) return;
             }
             if (lines.Count == 0) lines.Add("依赖已符合版本清单；检查后无需重复安装。");
             string message = string.Join("\n", lines);
             if (changes.Count > 0)
                 message += "\n\n更换插件版本可能影响项目中其他代码，请确认使用此框架版本对应的组合。";
-            if (import && overwrite)
+            if (approvedImports.Count != 0)
                 message += "\n\n覆盖导入使用 Unity 的标准 Sample 导入流程，可能删除旧版本导入目录。请先备份其中的业务改动、场景和资源。";
             if (!EditorUtility.DisplayDialog("安装扩展与示例", message, "继续", "取消")) return;
             job = new Job
@@ -116,10 +125,39 @@ namespace UnityRFramework.Editor
                 samplesVersion = catalog.samplesVersion,
                 selected = selected, approvedPackages = changes.Select(p => p.url).ToArray(),
                 plannedSamples = plan.Select(s => s.name).ToArray(),
-                import = import, overwrite = overwrite
+                import = import && importNames.Count != 0,
+                importNames = importNames.ToArray(), approvedImports = approvedImports.ToArray()
             };
             Save();
             SessionState.SetString(MessageKey, "正在检查依赖...");
+        }
+
+        /// <summary>未导入项需要补齐，同版已导入依赖不参与重导。</summary>
+        internal static bool ShouldImport(bool selected, bool overwrite, bool imported) =>
+            !imported || (selected && overwrite);
+
+        private static string[] ExistingImports(string path)
+        {
+            string current = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string root = Directory.GetParent(current).Parent.FullName;
+            if (!Directory.Exists(root)) return Array.Empty<string>();
+            return Directory.GetDirectories(root).Select(version => Path.Combine(version, Path.GetFileName(current)))
+                .Where(Directory.Exists).OrderBy(item => item, StringComparer.Ordinal).ToArray();
+        }
+
+        private static void CheckAssemblyPrerequisites(IEnumerable<FrameworkSampleDefinition> plan)
+        {
+            var assemblies = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetName()).ToArray();
+            foreach (var sample in plan.Where(item => !string.IsNullOrEmpty(item.requiredAssembly)))
+            {
+                string error = FrameworkSampleCatalog.GetPrerequisiteError(sample,
+                    name => assemblies.FirstOrDefault(a => a.Name == name)?.Version?.ToString(), _ => true);
+                if (error != null) throw new InvalidOperationException(error);
+                if (sample.requiredAssembly != "R3") continue;
+                foreach (string name in new[] { "Microsoft.Bcl.TimeProvider", "Microsoft.Bcl.AsyncInterfaces" })
+                    if (!assemblies.Any(a => a.Name == name))
+                        throw new InvalidOperationException($"R3.Unity 需要先安装 {name}。请检查 NuGet 依赖。");
+            }
         }
 
         internal static bool Matches(FrameworkPackageDependency dependency, PackageInfo installed) =>
@@ -259,6 +297,7 @@ namespace UnityRFramework.Editor
                     catalog.samplesVersion, job.plannedSamples, plan);
                 var available = GetSamples(catalog);
                 CheckMigration(catalog, available, plan, job.import, installed);
+                CheckAssemblyPrerequisites(plan);
                 var changes = catalog.GetPackages(plan).Where(d =>
                     !Matches(d, installed.FirstOrDefault(p => p.name == d.name))).ToArray();
                 if (changes.Length > 0)
@@ -282,18 +321,20 @@ namespace UnityRFramework.Editor
                     Finish("UPM 依赖已就绪，但尚未导入代码：\n" + string.Join("\n", prerequisiteErrors), false);
                     return;
                 }
-                bool overwrite = job.overwrite;
+                if (job.importNames == null || job.approvedImports == null)
+                    throw new InvalidOperationException("安装任务版本已变化，请重新确认。");
+                var imports = plan.Where(d => job.importNames.Contains(d.name))
+                    .Select(d => available.First(s => s.displayName == d.name)).ToArray();
+                if (!imports.SelectMany(s => ExistingImports(s.importPath)).SequenceEqual(job.approvedImports))
+                    throw new InvalidOperationException("导入目录在安装期间发生变化，请重新确认。");
                 AssetDatabase.DisallowAutoRefresh();
                 AssetDatabase.StartAssetEditing();
                 try
                 {
-                    foreach (var definition in plan)
+                    foreach (var sample in imports)
                     {
-                        var sample = available.First(s => s.displayName == definition.name);
-                        if (!overwrite) EnsureNoPreviousImports(sample.importPath);
-                        if (sample.isImported && !overwrite) continue;
                         if (!sample.Import(Sample.ImportOptions.OverridePreviousImports))
-                            throw new InvalidOperationException("Sample 导入失败：" + definition.name);
+                            throw new InvalidOperationException("Sample 导入失败：" + sample.displayName);
                     }
                 }
                 finally
@@ -301,12 +342,12 @@ namespace UnityRFramework.Editor
                     // 释放编辑锁前清除任务，避免编译重载后再次覆盖导入目录。
                     SessionState.EraseString(JobKey);
                     job = null;
-                    AssetDatabase.StopAssetEditing();
-                    AssetDatabase.AllowAutoRefresh();
+                    try { AssetDatabase.StopAssetEditing(); }
+                    finally { AssetDatabase.AllowAutoRefresh(); }
                     // 恢复自动刷新不会主动扫描刚复制的 Sample 文件。
                     AssetDatabase.Refresh();
                 }
-                Finish("扩展与示例导入完成：" + string.Join(", ", plan.Select(s => s.name)), false);
+                Finish("扩展与示例导入完成：" + string.Join(", ", imports.Select(s => s.displayName)), false);
             }
             catch (Exception error) { Finish("安装已停止：" + error.Message, true); }
         }

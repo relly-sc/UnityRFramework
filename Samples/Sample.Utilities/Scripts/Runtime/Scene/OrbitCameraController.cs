@@ -1,5 +1,10 @@
 using UnityEngine;
 using UnityEngine.EventSystems;
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+using UnityEngine.InputSystem;
+using EnhancedTouch = UnityEngine.InputSystem.EnhancedTouch.Touch;
+using EnhancedTouchSupport = UnityEngine.InputSystem.EnhancedTouch.EnhancedTouchSupport;
+#endif
 
 namespace UnityRFramework.Sample.CameraTools
 {
@@ -35,6 +40,12 @@ namespace UnityRFramework.Sample.CameraTools
             UpdateTransform();
         }
 
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+        private void OnEnable() => EnhancedTouchSupport.Enable();
+
+        private void OnDisable() => EnhancedTouchSupport.Disable();
+#endif
+
         private void LateUpdate()
         {
             if (target == null)
@@ -42,14 +53,13 @@ namespace UnityRFramework.Sample.CameraTools
                 return;
             }
 
-            if (Input.touchCount > 0)
-            {
-                HandleTouch();
-            }
-            else
-            {
-                HandleMouse();
-            }
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+            int touchCount = EnhancedTouch.activeTouches.Count;
+#else
+            int touchCount = Input.touchCount;
+#endif
+            if (touchCount > 0) HandleTouch(touchCount);
+            else HandleMouse();
 
             UpdateTransform();
         }
@@ -84,47 +94,74 @@ namespace UnityRFramework.Sample.CameraTools
                 return;
             }
 
-            if (Input.GetMouseButton(0))
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+            Mouse mouse = Mouse.current;
+            if (mouse == null) return;
+            bool rotate = mouse.leftButton.isPressed;
+            bool pan = mouse.rightButton.isPressed;
+            // 鼠标位移以像素计，滚轮原始刻度因平台而异，按传统默认轴的尺度归一。
+            Vector2 delta = mouse.delta.ReadValue() * 0.1f;
+            float scroll = Mathf.Clamp(mouse.scroll.ReadValue().y, -1f, 1f) * 0.1f;
+#else
+            bool rotate = Input.GetMouseButton(0);
+            bool pan = Input.GetMouseButton(1);
+            Vector2 delta = rotate || pan
+                ? new Vector2(Input.GetAxis("Mouse X"), Input.GetAxis("Mouse Y"))
+                : Vector2.zero;
+            float scroll = Input.GetAxis("Mouse ScrollWheel");
+#endif
+            if (rotate)
             {
-                _angles.x += Input.GetAxis("Mouse X") * rotateSpeed * 100f * Time.deltaTime;
-                _angles.y = Mathf.Clamp(_angles.y - Input.GetAxis("Mouse Y") * rotateSpeed * 100f * Time.deltaTime,
-                    verticalAngleRange.x, verticalAngleRange.y);
+                Rotate(delta * (100f * Time.deltaTime));
             }
 
-            if (Input.GetMouseButton(1))
+            if (pan)
             {
-                Pan(new Vector2(Input.GetAxis("Mouse X"), Input.GetAxis("Mouse Y")));
+                Pan(delta);
             }
 
-            distance = Mathf.Clamp(distance - Input.GetAxis("Mouse ScrollWheel") * zoomSpeed * 10f,
+            distance = Mathf.Clamp(distance - scroll * zoomSpeed * 10f,
                 distanceRange.x, distanceRange.y);
         }
 
-        private void HandleTouch()
+        private void HandleTouch(int count)
         {
-            if (Input.touchCount == 1)
+            if (!ReadTouch(0, out Vector2 first, out Vector2 firstDelta)) return;
+            if (count == 1)
             {
-                Touch touch = Input.GetTouch(0);
-                if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject(touch.fingerId))
-                {
-                    return;
-                }
-
-                if (touch.phase == TouchPhase.Moved)
-                {
-                    _angles.x += touch.deltaPosition.x * rotateSpeed;
-                    _angles.y = Mathf.Clamp(_angles.y - touch.deltaPosition.y * rotateSpeed,
-                        verticalAngleRange.x, verticalAngleRange.y);
-                }
+                Rotate(firstDelta);
                 return;
             }
 
-            Touch first = Input.GetTouch(0);
-            Touch second = Input.GetTouch(1);
-            float previousDistance = (first.position - first.deltaPosition - (second.position - second.deltaPosition)).magnitude;
-            float currentDistance = (first.position - second.position).magnitude;
+            if (!ReadTouch(1, out Vector2 second, out Vector2 secondDelta)) return;
+            float previousDistance = Vector2.Distance(first - firstDelta, second - secondDelta);
+            float currentDistance = Vector2.Distance(first, second);
             distance = Mathf.Clamp(distance - (currentDistance - previousDistance) * zoomSpeed * 0.01f,
                 distanceRange.x, distanceRange.y);
+        }
+
+        private static bool ReadTouch(int index, out Vector2 position, out Vector2 delta)
+        {
+#if ENABLE_INPUT_SYSTEM && !ENABLE_LEGACY_INPUT_MANAGER
+            EnhancedTouch touch = EnhancedTouch.activeTouches[index];
+            position = touch.screenPosition;
+            delta = touch.delta;
+            int id = touch.touchId;
+            if (!touch.inProgress) return false;
+#else
+            Touch touch = Input.GetTouch(index);
+            position = touch.position;
+            delta = touch.deltaPosition;
+            int id = touch.fingerId;
+            if (touch.phase == TouchPhase.Canceled || touch.phase == TouchPhase.Ended) return false;
+#endif
+            return EventSystem.current == null || !EventSystem.current.IsPointerOverGameObject(id);
+        }
+
+        private void Rotate(Vector2 delta)
+        {
+            _angles.x += delta.x * rotateSpeed;
+            _angles.y = Mathf.Clamp(_angles.y - delta.y * rotateSpeed, verticalAngleRange.x, verticalAngleRange.y);
         }
 
         private void Pan(Vector2 input)

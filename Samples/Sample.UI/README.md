@@ -37,8 +37,9 @@ Expansion。
 只有 Prefab 根节点上的 Canvas 会被识别为独立 Canvas UI。其 Render Mode、Camera、
 CanvasScaler 和排序参数由 Prefab 自己维护。
 
-按钮交互需要一个有效的 `EventSystem` 和 Input Module。Sample 所在项目应按当前启用的旧输入
-系统或新输入系统配置对应模块，并确保场景中只有一个 EventSystem。
+按钮交互需要一个有效的 `EventSystem` 和匹配的输入模块。仅启用新版输入时，核心 3.0.0
+会在重载场景进入播放或构建时适配官方场景副本，不修改原件。复制到业务场景或跳过场景重载时，
+应自行检查输入模块，避免重复创建事件系统。
 
 ## 验收标准
 

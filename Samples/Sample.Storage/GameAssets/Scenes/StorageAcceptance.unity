@@ -1369,7 +1369,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 0
     m_LineSpacing: 1
-  m_Text: "\u91CD\u5EFA\u6D4B\u8BD5\u5BC6\u94A5"
+  m_Text: "\u8BFB\u53D6\u81EA\u52A8\u6863"
 --- !u!222 &642339043
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -1557,7 +1557,7 @@ GameObject:
   - component: {fileID: 742840681}
   - component: {fileID: 742840680}
   m_Layer: 0
-  m_Name: "\u5220\u9664\u6D4B\u8BD5\u5BC6\u94A5"
+  m_Name: "\u5199\u5165\u81EA\u52A8\u6863"
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -1991,14 +1991,6 @@ PrefabInstance:
     - target: {fileID: 2994855210388689702, guid: ba31de88eaaac7a4b9f0b424190d48c1, type: 3}
       propertyPath: storageDirectoryName
       value: SampleStorage
-      objectReference: {fileID: 0}
-    - target: {fileID: 2994855210388689702, guid: ba31de88eaaac7a4b9f0b424190d48c1, type: 3}
-      propertyPath: defaultProtectionMode
-      value: 1
-      objectReference: {fileID: 0}
-    - target: {fileID: 2994855210388689702, guid: ba31de88eaaac7a4b9f0b424190d48c1, type: 3}
-      propertyPath: defaultProtectionKeyId
-      value: SaveKey.SampleStorage
       objectReference: {fileID: 0}
     - target: {fileID: 6082128165338467655, guid: ba31de88eaaac7a4b9f0b424190d48c1, type: 3}
       propertyPath: m_Name
@@ -3542,8 +3534,8 @@ MonoBehaviour:
   deleteButton: {fileID: 1405323984}
   listButton: {fileID: 1657869177}
   corruptButton: {fileID: 1538329749}
-  deleteKeyButton: {fileID: 742840680}
-  recreateKeyButton: {fileID: 2035044443}
+  saveAutoButton: {fileID: 742840680}
+  loadAutoButton: {fileID: 2035044443}
   restartButton: {fileID: 1310811518}
   quitButton: {fileID: 640630464}
   environmentText: {fileID: 1232208489}
@@ -3951,7 +3943,7 @@ MonoBehaviour:
   onValueChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_IsOn: 1
+  m_IsOn: 0
 --- !u!1 &1561962911
 GameObject:
   m_ObjectHideFlags: 0
@@ -4609,7 +4601,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 0
     m_LineSpacing: 1
-  m_Text: "\u5220\u9664\u6D4B\u8BD5\u5BC6\u94A5"
+  m_Text: "\u5199\u5165\u81EA\u52A8\u6863"
 --- !u!222 &1762220993
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -4760,7 +4752,7 @@ MonoBehaviour:
     m_FontStyle: 0
     m_BestFit: 0
     m_MinSize: 10
-    m_MaxSize: 40
+    m_MaxSize: 44
     m_Alignment: 4
     m_AlignByGeometry: 0
     m_RichText: 1
@@ -5281,7 +5273,7 @@ GameObject:
   - component: {fileID: 2035044444}
   - component: {fileID: 2035044443}
   m_Layer: 0
-  m_Name: "\u91CD\u5EFA\u6D4B\u8BD5\u5BC6\u94A5"
+  m_Name: "\u8BFB\u53D6\u81EA\u52A8\u6863"
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0

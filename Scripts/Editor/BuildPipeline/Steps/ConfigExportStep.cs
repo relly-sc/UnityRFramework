@@ -121,7 +121,7 @@ namespace UnityRFramework.Editor
             {
                 issues.Add(BuildValidationIssue.Error(
                     StepCode,
-                    $"Localization 源目录不存在：{options.LocalizationSourceDirectory}。",
+                    $"Localization CSV 源目录不存在：{options.LocalizationSourceDirectory}。",
                     StepGroup));
             }
 
@@ -187,7 +187,7 @@ namespace UnityRFramework.Editor
                     ? settings.ExportLocalization ? "Config/Localization" : "Config"
                     : "Localization";
                 return BuildStepResult.Succeeded(
-                    $"{exported} 导出完成：{writtenCount} 个文件变更，JSON 与二进制内容均已保留。");
+                    $"{exported} 导出完成：{writtenCount} 个文件变更，已输出 JSON 和按配置生成的 .bytes 文件。");
             }
             catch (Exception exception)
             {

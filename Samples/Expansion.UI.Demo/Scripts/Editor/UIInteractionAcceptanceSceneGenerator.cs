@@ -362,7 +362,7 @@ namespace UnityRFramework.Expansion.UI.Demo.Editor
         {
             if (Object.FindObjectOfType<EventSystem>() == null)
             {
-                new GameObject("EventSystem", typeof(EventSystem), typeof(StandaloneInputModule));
+                SampleSceneAssets.CreateEventSystem();
             }
         }
 

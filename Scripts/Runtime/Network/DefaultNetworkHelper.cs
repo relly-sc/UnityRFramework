@@ -28,7 +28,7 @@ namespace UnityRFramework.Runtime
         }
 
         /// <inheritdoc/>
-        public override void Update()
+        public override void Poll()
         {
         }
 
