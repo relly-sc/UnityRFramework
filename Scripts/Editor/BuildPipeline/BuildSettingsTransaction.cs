@@ -41,6 +41,12 @@ namespace UnityRFramework.Editor
         /// <summary>临时设置是否已开始应用；先持久化后写项目设置。</summary>
         public bool Applied;
 
+        /// <summary>项目设置已恢复到内存，仍需重试写盘。</summary>
+        [SerializeField] internal bool PlayerSavePending;
+
+        /// <summary>构建场景清单已恢复到内存，仍需重试写盘。</summary>
+        [SerializeField] internal bool ScenesSavePending;
+
         /// <summary>
         /// 本任务临时隔离的第三方构建开关原值。
         /// 在修改插件 Settings 前写入快照，支持 Domain Reload 后恢复。
@@ -298,7 +304,7 @@ namespace UnityRFramework.Editor
         }
 
         /// <summary>
-        /// 将项目设置恢复为快照值；仅写回与当前值不同的字段。
+        /// 将项目设置恢复为快照值；仅写回与当前值不同的字段，并同步保存恢复的设置。
         /// 活动构建平台按契约不恢复。任何字段恢复失败都会抛出异常，
         /// 由运行器映射为人工处理状态。
         /// </summary>
@@ -315,13 +321,29 @@ namespace UnityRFramework.Editor
                 errors.Add(exception);
             }
 
+            bool retrySave = Snapshot.PlayerSavePending || Snapshot.ScenesSavePending;
             try
             {
-                RestoreProjectSettings();
+                if (HasChanges)
+                {
+                    BuildSettingsSaveProcessor.RestoreAndSave(Snapshot, RestoreProjectSettings);
+                }
             }
             catch (Exception exception)
             {
                 errors.Add(exception);
+            }
+
+            if (retrySave || Snapshot.PlayerSavePending || Snapshot.ScenesSavePending)
+            {
+                try
+                {
+                    persistence?.SaveSnapshot(Snapshot);
+                }
+                catch (Exception exception)
+                {
+                    errors.Add(exception);
+                }
             }
 
             if (errors.Count == 1)
@@ -337,11 +359,6 @@ namespace UnityRFramework.Editor
         /// <summary>恢复 Unity 项目构建设置。</summary>
         private void RestoreProjectSettings()
         {
-            if (!HasChanges)
-            {
-                return;
-            }
-
             BuildTarget snapshotTarget = Enum.TryParse(
                 Snapshot.ActiveTargetName,
                 out BuildTarget parsedTarget)

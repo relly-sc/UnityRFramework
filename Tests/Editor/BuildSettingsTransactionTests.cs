@@ -84,6 +84,24 @@ namespace UnityRFramework.Editor.Tests
                 "Domain Reload 后必须知道临时设置已经应用。");
         }
 
+        /// <summary>待重试状态写盘失败也不得破坏构建前快照。</summary>
+        [Test]
+        public void SaveSnapshot_WriteFailure_PreservesOriginal()
+        {
+            var persistence = new BuildPipelinePersistence(tempRoot);
+            var snapshot = persistence.LoadSnapshot();
+            Assert.That(snapshot.TaskId, Is.EqualTo("test-baseline"));
+            snapshot.PlayerSavePending = true;
+            string path = Path.Combine(tempRoot, BuildPipelinePersistence.SnapshotFileName);
+            byte[] original = File.ReadAllBytes(path);
+            Directory.CreateDirectory(path + ".tmp");
+
+            Assert.That(() => persistence.SaveSnapshot(snapshot),
+                Throws.InstanceOf<IOException>().Or.InstanceOf<UnauthorizedAccessException>());
+            CollectionAssert.AreEqual(original, File.ReadAllBytes(path));
+            Assert.That(persistence.LoadSnapshot().PlayerSavePending, Is.False);
+        }
+
         /// <summary>Android 签名密码只能存在于当前进程内存，不能进入快照 JSON。</summary>
         [Test]
         public void SnapshotJson_DoesNotSerializeSigningPasswords()

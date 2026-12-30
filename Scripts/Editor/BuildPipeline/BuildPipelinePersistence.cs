@@ -118,7 +118,7 @@ namespace UnityRFramework.Editor
         public const string StateBackupFileName = "task.json.bak";
 
         /// <summary>状态临时文件名称。</summary>
-        public const string StateTempFileName = "task.json.tmp";
+        public const string StateTempFileName = StateFileName + ".tmp";
 
         /// <summary>设置事务快照文件名称。</summary>
         public const string SnapshotFileName = "settings-snapshot.json";
@@ -278,20 +278,23 @@ namespace UnityRFramework.Editor
                 throw new ArgumentNullException(nameof(state));
             }
 
-            Directory.CreateDirectory(RootDirectory);
-            string tempPath = Path.Combine(RootDirectory, StateTempFileName);
-            string json = JsonUtility.ToJson(state, true);
-            File.WriteAllText(tempPath, json, new UTF8Encoding(false));
+            WriteCheckpoint(StatePath, StateBackupPath, JsonUtility.ToJson(state, true));
+        }
 
+        private void WriteCheckpoint(string path, string backupPath, string json)
+        {
+            Directory.CreateDirectory(RootDirectory);
+            string tempPath = path + ".tmp";
             try
             {
-                if (File.Exists(StatePath))
+                File.WriteAllText(tempPath, json, new UTF8Encoding(false));
+                if (File.Exists(path))
                 {
-                    File.Replace(tempPath, StatePath, StateBackupPath, true);
+                    File.Replace(tempPath, path, backupPath, true);
                 }
                 else
                 {
-                    File.Move(tempPath, StatePath);
+                    File.Move(tempPath, path);
                 }
             }
             finally
@@ -322,10 +325,8 @@ namespace UnityRFramework.Editor
                 throw new ArgumentNullException(nameof(snapshot));
             }
 
-            Directory.CreateDirectory(RootDirectory);
             string path = Path.Combine(RootDirectory, SnapshotFileName);
-            string json = JsonUtility.ToJson(snapshot, true);
-            File.WriteAllText(path, json, new UTF8Encoding(false));
+            WriteCheckpoint(path, null, JsonUtility.ToJson(snapshot, true));
         }
 
         /// <summary>

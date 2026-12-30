@@ -247,13 +247,16 @@ Recipe 决定本次实际执行范围：
    “按 Recipe 构建”执行 Profile 当前选择的 Recipe。
 
 “应用参数”会立即把 Profile 参数持久写入当前 Unity 工程设置；普通构建任务则使用临时
-设置事务，并在成功、失败或取消后恢复构建前设置。构建期间不要强制关闭 Unity，尤其不要
+设置事务。自核心 3.0.1 起，成功、失败或取消时，事务在写报告前将恢复的项目设置与构建
+场景清单按文件写盘，活动平台仍保留。指定本次构建号或关闭自动递增不影响恢复。若保存
+被拒绝，先检查文件写权限或保存回调，保留任务锁和快照以便重试。
+构建期间不要强制关闭 Unity，尤其不要
 中断 Player 原生编译；若发生强制中断，应先作废残留任务，再使用 Unity 官方 Build
 完整构建一次 Player 后继续。
 
 Player 与 Release 的 `build-report.json` 位于对应 Player 产物目录；Assets 与 HotUpdate
 报告位于 `Bundles/BuildReports/{创建时间}_{Recipe}`。只有 Player 或 Release 成功产出
-Player 后才会按 Profile 设置递增 Build Number。
+Player 且未指定本次构建号时，才会按 Profile 设置递增构建号（Build Number，`BuildPlatformSettings.BuildNumber`）。
 
 当前已实际验收 Windows、Android、macOS、iOS 与 WebGL 构建和运行。Linux 目标选项保留，
 但暂未纳入当前版本的实际验收范围。YooAsset、HybridCLR 和 Obfuz 的安装、配置及产物准备

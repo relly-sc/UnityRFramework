@@ -28,7 +28,7 @@ namespace UnityRFramework.Editor
         }
 
         /// <summary>
-        /// 构建成功后提交构建号：开启自动递增时将构建号加一并持久化。
+        /// 构建成功后提交构建号：开启自动递增时将构建号加一，仅保存源 Profile。
         /// 仅实际成功完成的构建调用；失败与取消的构建不消耗正式版本号。
         /// </summary>
         /// <param name="profile">构建配置。</param>
@@ -46,7 +46,7 @@ namespace UnityRFramework.Editor
             if (persistAssets)
             {
                 EditorUtility.SetDirty(profile);
-                AssetDatabase.SaveAssets();
+                AssetDatabase.SaveAssetIfDirty(profile);
             }
         }
     }

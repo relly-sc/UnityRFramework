@@ -1,15 +1,18 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace UnityRFramework.Editor.Tests
 {
     /// <summary>
     /// 阶段 4 可恢复构建流水线内核测试。
-    /// 全部用例使用临时持久化目录与内存假步骤，不触碰真实 Library 状态与构建管线。
+    /// 使用独立任务目录与模拟步骤，不执行真实 Player 构建。写盘测试在结束时还原设置。
     /// </summary>
     public class BuildPipelineRunnerTests
     {
@@ -274,6 +277,296 @@ namespace UnityRFramework.Editor.Tests
             Assert.That(result.FinalState.BuildNumber, Is.EqualTo(99));
             Assert.That(result.FinalState.TaskOverrides.HasBuildNumber, Is.True);
             Assert.That(profile.Platform.BuildNumber, Is.EqualTo(7));
+        }
+
+        private const string PlayerPath = "ProjectSettings/ProjectSettings.asset";
+        private const string ScenesPath = "ProjectSettings/EditorBuildSettings.asset";
+
+        /// <summary>隔离模拟原生构建的写盘和测试清理；运行器收尾期间不替它过滤无关资产。</summary>
+        private sealed class SettingsWriteProbe : AssetModificationProcessor
+        {
+            private static bool writingFixture;
+
+            /// <summary>模拟其他插件拒绝写回项目设置。</summary>
+            internal static bool RejectPlayer;
+
+            private static string[] OnWillSaveAssets(string[] paths)
+            {
+                if (writingFixture)
+                {
+                    return Array.FindAll(paths, path => path == PlayerPath || path == ScenesPath);
+                }
+                return RejectPlayer ? Array.FindAll(paths, path => path != PlayerPath) : paths;
+            }
+
+            /// <summary>只写测试涉及的两份设置，不能依赖待测的事务实现清理现场。</summary>
+            internal static void Save()
+            {
+                writingFixture = true;
+                try
+                {
+                    AssetDatabase.SaveAssets();
+                }
+                finally
+                {
+                    writingFixture = false;
+                }
+            }
+        }
+
+        private static void RequireSavedWindowsSettings()
+        {
+            if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.StandaloneWindows64
+                || EditorUtility.IsDirty(AssetDatabase.LoadAllAssetsAtPath(PlayerPath)[0])
+                || EditorUtility.IsDirty(AssetDatabase.LoadAllAssetsAtPath(ScenesPath)[0]))
+            {
+                Assert.Ignore("本测试要求 Windows 目标且项目设置和构建场景均已保存。");
+            }
+        }
+
+        /// <summary>FK-004：原工程使用 Mono 且场景清单为空，指定与配置相同的编号构建 IL2CPP。</summary>
+        [Test]
+        public void Runner_ApplyProfile_RestoresEmptyScenesAndMonoBeforeReport()
+        {
+            RequireSavedWindowsSettings();
+            var target = UnityEditor.Build.NamedBuildTarget.Standalone;
+            var originalBackend = PlayerSettings.GetScriptingBackend(target);
+            var originalScenes = EditorBuildSettings.scenes;
+            string guid = AssetDatabase.FindAssets("t:SceneAsset").FirstOrDefault();
+            Assert.That(guid, Is.Not.Null);
+            var scene = AssetDatabase.LoadAssetAtPath<SceneAsset>(AssetDatabase.GUIDToAssetPath(guid));
+            profile.Scenes.Add(new BuildSceneEntry { Scene = scene });
+            var platform = profile.Platform;
+            platform.ApplicationIdentifier = PlayerSettings.GetApplicationIdentifier(target);
+            platform.CompanyName = PlayerSettings.companyName;
+            platform.ProductName = PlayerSettings.productName;
+            platform.PublicVersion = PlayerSettings.bundleVersion == "1.0.4" ? "1.0.5" : "1.0.4";
+            platform.BuildNumber = 4;
+            platform.AutoIncrementBuildNumber = true;
+            platform.ScriptingBackend = ScriptingImplementation.IL2CPP;
+            platform.ApiCompatibilityLevel = PlayerSettings.GetApiCompatibilityLevel(target);
+            platform.ManagedStrippingLevel = PlayerSettings.GetManagedStrippingLevel(target);
+            platform.IncrementalGC = PlayerSettings.gcIncremental;
+            platform.Il2CppCodeGeneration = PlayerSettings.GetIl2CppCodeGeneration(target);
+            platform.CppCompilerConfiguration = PlayerSettings.GetIl2CppCompilerConfiguration(target);
+            try
+            {
+                PlayerSettings.SetScriptingBackend(target, ScriptingImplementation.Mono2x);
+                EditorBuildSettings.scenes = Array.Empty<EditorBuildSettingsScene>();
+                SettingsWriteProbe.Save();
+                byte[] playerBytes = File.ReadAllBytes(PlayerPath);
+                byte[] sceneBytes = File.ReadAllBytes(ScenesPath);
+
+                bool written = false;
+                bool restoredBeforeReport = false;
+                var step = new RecordingStep("core.build-player",
+                    stage: BuildPipelineStage.BuildPlayer,
+                    onExecute: context =>
+                    {
+                        SettingsWriteProbe.Save();
+                        written = PlayerSettings.GetScriptingBackend(target) == ScriptingImplementation.IL2CPP
+                            && EditorBuildSettings.scenes.Length == 1
+                            && !playerBytes.SequenceEqual(File.ReadAllBytes(PlayerPath))
+                            && !sceneBytes.SequenceEqual(File.ReadAllBytes(ScenesPath));
+                    });
+                var runner = BuildPipelineRunner.StartNew(
+                    profile, tempRoot, new IBuildPipelineStep[] { new ApplyBuildProfileStep(), step },
+                    BuildRecipe.Player, new BuildTaskOverrides { HasBuildNumber = true, BuildNumber = 4 },
+                    (report, root, directory, taskId) =>
+                    {
+                        restoredBeforeReport = File.Exists(Path.Combine(tempRoot, "task.lock"))
+                            && File.Exists(Path.Combine(tempRoot, "settings-snapshot.json"))
+                            && playerBytes.SequenceEqual(File.ReadAllBytes(PlayerPath))
+                            && sceneBytes.SequenceEqual(File.ReadAllBytes(ScenesPath));
+                        return Path.Combine(tempRoot, "build-report.json");
+                    });
+
+                BuildRunResult result = runner.Execute();
+                Assert.That(result.Succeeded, Is.True, result.ReportText);
+                Assert.That(written, Is.True);
+                Assert.That(restoredBeforeReport, Is.True);
+                Assert.That(EditorBuildSettings.scenes, Is.Empty);
+                Assert.That(PlayerSettings.GetScriptingBackend(target), Is.EqualTo(ScriptingImplementation.Mono2x));
+                Assert.That(platform.BuildNumber, Is.EqualTo(4));
+                Assert.That(File.Exists(Path.Combine(tempRoot, "task.lock")), Is.False);
+            }
+            finally
+            {
+                PlayerSettings.SetScriptingBackend(target, originalBackend);
+                EditorBuildSettings.scenes = originalScenes;
+                SettingsWriteProbe.Save();
+            }
+        }
+
+        /// <summary>
+        /// 模拟原生构建将临时配置写入磁盘。任务结束时两份工程设置必须已恢复，
+        /// 只有成功且允许自动递增的任务可写源 Profile，不得保存其他脏资产。
+        /// </summary>
+        /// <param name="overrideNumber">是否指定本次构建号。</param>
+        /// <param name="increment">是否开启自动递增。</param>
+        /// <param name="phase">模拟的任务终态。</param>
+        [Test]
+        public void Runner_RestoresSettingsOnDisk(
+            [Values] bool overrideNumber,
+            [Values] bool increment,
+            [Values(BuildPipelinePhase.Succeeded, BuildPipelinePhase.Failed,
+                BuildPipelinePhase.Cancelled)] BuildPipelinePhase phase)
+        {
+            RequireSavedWindowsSettings();
+            var target = UnityEditor.Build.NamedBuildTarget.Standalone;
+            string version = PlayerSettings.bundleVersion;
+            var backend = PlayerSettings.GetScriptingBackend(target);
+            var originalScenes = EditorBuildSettings.scenes;
+            var temporaryScenes = Array.Empty<EditorBuildSettingsScene>();
+            if (originalScenes.Length == 0)
+            {
+                string scene = AssetDatabase.FindAssets("t:SceneAsset").FirstOrDefault();
+                Assert.That(scene, Is.Not.Null, "需要一个场景资产以模拟临时构建清单。");
+                temporaryScenes = new[] { new EditorBuildSettingsScene(AssetDatabase.GUIDToAssetPath(scene), true) };
+            }
+
+            byte[] playerBytes = File.ReadAllBytes(PlayerPath);
+            byte[] sceneBytes = File.ReadAllBytes(ScenesPath);
+            string prefix = "Assets/URFBuildTest_" + Guid.NewGuid().ToString("N");
+            string profilePath = prefix + ".asset";
+            string otherPath = prefix + "_Other.asset";
+            try
+            {
+                profile.Platform.BuildNumber = 4;
+                profile.Platform.AutoIncrementBuildNumber = increment;
+                profile.Platform.PublicVersion = version == "1.0.4" ? "1.0.5" : "1.0.4";
+                profile.Platform.ScriptingBackend = backend == ScriptingImplementation.IL2CPP
+                    ? ScriptingImplementation.Mono2x : ScriptingImplementation.IL2CPP;
+                AssetDatabase.CreateAsset(profile, profilePath);
+                var other = ScriptableObject.CreateInstance<UnityRFrameworkBuildProfile>();
+                AssetDatabase.CreateAsset(other, otherPath);
+                byte[] profileBytes = File.ReadAllBytes(profilePath);
+                byte[] otherBytes = File.ReadAllBytes(otherPath);
+                other.Platform.ProductName = "UnsavedEdit";
+                EditorUtility.SetDirty(other);
+
+                bool playerWritten = false;
+                bool scenesWritten = false;
+                var step = new RecordingStep(
+                    "core.build-player",
+                    stage: BuildPipelineStage.BuildPlayer,
+                    result: phase == BuildPipelinePhase.Failed ? BuildStepResult.Failed("模拟失败", null)
+                        : phase == BuildPipelinePhase.Cancelled ? BuildStepResult.Cancelled("模拟取消")
+                        : BuildStepResult.Succeeded("模拟构建"),
+                    onExecute: context =>
+                    {
+                        context.SettingsTransaction.MarkApplied();
+                        PlayerSettings.bundleVersion = context.Profile.Platform.PublicVersion;
+                        PlayerSettings.SetScriptingBackend(target, context.Profile.Platform.ScriptingBackend);
+                        EditorBuildSettings.scenes = temporaryScenes;
+                        SettingsWriteProbe.Save();
+                        playerWritten = !playerBytes.SequenceEqual(File.ReadAllBytes(PlayerPath));
+                        scenesWritten = !sceneBytes.SequenceEqual(File.ReadAllBytes(ScenesPath));
+                    });
+                var runner = BuildPipelineRunner.StartNew(
+                    profile, tempRoot, new[] { step }, BuildRecipe.Player,
+                    new BuildTaskOverrides { HasBuildNumber = overrideNumber, BuildNumber = 4 });
+                if (phase == BuildPipelinePhase.Failed)
+                {
+                    LogAssert.Expect(LogType.Error, new Regex("构建结果详情"));
+                }
+
+                BuildRunResult result = runner.Execute();
+
+                Assert.That(playerWritten && scenesWritten, Is.True,
+                    $"未模拟临时写盘：Player={playerWritten}，场景={scenesWritten}。");
+                Assert.That(result.FinalState.Phase, Is.EqualTo(phase), result.ReportText);
+                Assert.That(result.FinalState.BuildNumber, Is.EqualTo(4));
+                Assert.That(result.FinalState.RollbackState, Is.EqualTo(BuildRollbackState.Succeeded));
+                Assert.That(PlayerSettings.bundleVersion, Is.EqualTo(version));
+                Assert.That(PlayerSettings.GetScriptingBackend(target), Is.EqualTo(backend));
+                CollectionAssert.AreEqual(
+                    Array.ConvertAll(originalScenes, s => (s.path, s.enabled)),
+                    Array.ConvertAll(EditorBuildSettings.scenes, s => (s.path, s.enabled)));
+                CollectionAssert.AreEqual(playerBytes, File.ReadAllBytes(PlayerPath), PlayerPath);
+                CollectionAssert.AreEqual(sceneBytes, File.ReadAllBytes(ScenesPath), ScenesPath);
+                bool success = phase == BuildPipelinePhase.Succeeded;
+                bool advanced = success && increment && !overrideNumber;
+                Assert.That(profile.Platform.BuildNumber, Is.EqualTo(advanced ? 5 : 4));
+                Assert.That(EditorUtility.IsDirty(profile), Is.False);
+                Assert.That(profileBytes.SequenceEqual(File.ReadAllBytes(profilePath)),
+                    Is.EqualTo(!advanced));
+                Assert.That(EditorUtility.IsDirty(other), Is.True);
+                Assert.That(other.Platform.ProductName, Is.EqualTo("UnsavedEdit"));
+                CollectionAssert.AreEqual(otherBytes, File.ReadAllBytes(otherPath));
+                Assert.That(File.Exists(Path.Combine(tempRoot, "task.json")), Is.EqualTo(!success));
+                Assert.That(File.Exists(Path.Combine(tempRoot, "task.lock")), Is.EqualTo(!success));
+                Assert.That(File.Exists(Path.Combine(tempRoot, "settings-snapshot.json")), Is.EqualTo(!success));
+            }
+            finally
+            {
+                if (PlayerSettings.bundleVersion != version)
+                {
+                    PlayerSettings.bundleVersion = version;
+                }
+                if (PlayerSettings.GetScriptingBackend(target) != backend)
+                {
+                    PlayerSettings.SetScriptingBackend(target, backend);
+                }
+                EditorBuildSettings.scenes = originalScenes;
+                SettingsWriteProbe.Save();
+                AssetDatabase.DeleteAsset(otherPath);
+                AssetDatabase.DeleteAsset(profilePath);
+            }
+        }
+
+        /// <summary>保存回调拒绝恢复时不能报告成功、递增编号或丢弃恢复凭据。</summary>
+        [Test]
+        public void Runner_RestoreSaveRejected_KeepsSnapshotAndLock()
+        {
+            var player = AssetDatabase.LoadAllAssetsAtPath(PlayerPath)[0];
+            if (EditorUtility.IsDirty(player))
+            {
+                Assert.Ignore("本测试要求项目设置已保存。");
+            }
+
+            string version = PlayerSettings.bundleVersion;
+            byte[] before = File.ReadAllBytes(PlayerPath);
+            profile.Platform.AutoIncrementBuildNumber = true;
+            profile.Platform.BuildNumber = 4;
+            try
+            {
+                var step = new RecordingStep("core.build-player",
+                    stage: BuildPipelineStage.BuildPlayer,
+                    onExecute: context =>
+                    {
+                        context.SettingsTransaction.MarkApplied();
+                        PlayerSettings.bundleVersion = version == "1.0.4" ? "1.0.5" : "1.0.4";
+                        SettingsWriteProbe.Save();
+                        SettingsWriteProbe.RejectPlayer = true;
+                    });
+                var runner = BuildPipelineRunner.StartNew(profile, tempRoot, new[] { step }, BuildRecipe.Player);
+                LogAssert.Expect(LogType.Error, new Regex("设置恢复失败"));
+                BuildRunResult result = runner.Execute();
+
+                Assert.That(result.Succeeded, Is.False);
+                Assert.That(result.FinalState.Phase, Is.EqualTo(BuildPipelinePhase.ManualIntervention));
+                Assert.That(result.FinalState.RollbackState, Is.EqualTo(BuildRollbackState.Failed));
+                Assert.That(result.FinalState.ErrorMessage, Does.Contain(PlayerPath));
+                Assert.That(profile.Platform.BuildNumber, Is.EqualTo(4));
+                Assert.That(File.Exists(Path.Combine(tempRoot, "task.lock")), Is.True);
+                Assert.That(File.Exists(Path.Combine(tempRoot, "settings-snapshot.json")), Is.True);
+                Assert.That(PlayerSettings.bundleVersion, Is.EqualTo(version));
+                CollectionAssert.AreNotEqual(before, File.ReadAllBytes(PlayerPath));
+
+                // 重建事务后内存已经等于快照，也必须补写上次被拒绝的文件。
+                SettingsWriteProbe.RejectPlayer = false;
+                BuildSettingsTransaction.Capture(
+                    new BuildPipelinePersistence(tempRoot), result.FinalState.TaskId).Restore();
+                CollectionAssert.AreEqual(before, File.ReadAllBytes(PlayerPath));
+            }
+            finally
+            {
+                SettingsWriteProbe.RejectPlayer = false;
+                PlayerSettings.bundleVersion = version;
+                SettingsWriteProbe.Save();
+            }
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(PlayerPath));
         }
 
         /// <summary>
